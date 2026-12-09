@@ -88,6 +88,13 @@ private fun StandardAIIntegrationScreen(onClickBack: () -> Unit) {
                 add(SettingsWithoutKey.VOICE_HUGGINGFACE_MODEL)
                 add(SettingsWithoutKey.CLOUD_AI_MAX_TOKENS)
             }
+            "MISTRAL" -> {
+                add(SettingsWithoutKey.MISTRAL_TOKEN)
+                add(SettingsWithoutKey.MISTRAL_MODEL)
+                add(SettingsWithoutKey.TRANSLATE_MISTRAL_MODEL)
+                add(SettingsWithoutKey.VOICE_MISTRAL_MODEL)
+                add(SettingsWithoutKey.CLOUD_AI_MAX_TOKENS)
+            }
         }
     }
 
