@@ -41,7 +41,7 @@ import java.util.Locale
 class ProofreadService(private val context: Context) {
 
     enum class AIProvider {
-        GEMINI, GROQ, OPENAI
+        GEMINI, GROQ, OPENAI, MISTRAL
     }
 
     // Creating EncryptedSharedPreferences is slow (Keystore + keyset decryption) and settings screens create
@@ -108,6 +108,7 @@ class ProofreadService(private val context: Context) {
         when (provider) {
             AIProvider.GEMINI -> fetchGeminiModels()
             AIProvider.GROQ -> fetchGroqModels()
+            AIProvider.MISTRAL -> fetchMistralModels()
             else -> emptyList()
         }
     }
@@ -131,6 +132,7 @@ class ProofreadService(private val context: Context) {
             AIProvider.OPENAI -> {
                 listOf(DEFAULT_VOICE_HF_MODEL)
             }
+            AIProvider.MISTRAL -> fetchMistralVoiceModels()
         }
     }
 
@@ -165,6 +167,95 @@ class ProofreadService(private val context: Context) {
         } finally {
             connection.disconnect()
         }
+    }
+
+    /**
+     * Text models of the account, so the user picks from what it offers. Empty when the account cannot be asked, in
+     * which case the caller keeps the list it already has.
+     */
+    private fun fetchMistralModels(): List<String> {
+        val models = fetchMistralModelList().filterNot { it.deprecated }
+        if (models.isEmpty()) return emptyList()
+        val chat = models.map { it.id }.filterNot { id ->
+            NON_CHAT_MODEL_MARKERS.any { id.contains(it, ignoreCase = true) }
+        }
+        return keepingAliasesInUse(chat, getMistralModel(), getTranslateMistralModel())
+    }
+
+    /**
+     * Transcription models of the account. Empty when the account cannot be asked, in which case the caller keeps
+     * the list it already has.
+     */
+    private fun fetchMistralVoiceModels(): List<String> {
+        // the name is enough: an entry can come without the capability, and it is still a transcription model
+        val candidates = fetchMistralModelList().filter { model ->
+            !model.deprecated && (model.transcription == true || model.id.contains("transcribe", ignoreCase = true))
+        }
+        return keepingAliasesInUse(candidates.map { it.id }, getVoiceMistralModel())
+    }
+
+    /**
+     * A model of the account with the state the API reports for it. [transcription] tells whether the API declares it
+     * able to transcribe audio, null when the answer does not say.
+     */
+    private data class MistralModel(val id: String, val deprecated: Boolean, val transcription: Boolean?)
+
+    /**
+     * Keeps the aliases in use in the list. The account does not list them all: an alias is still valid after the
+     * version it names has been replaced, and it is what the settings start with.
+     */
+    private fun keepingAliasesInUse(models: List<String>, vararg inUse: String): List<String> {
+        val missing = inUse.filter { it.endsWith("-latest") && it !in models }
+        return if (missing.isEmpty()) models else (models + missing).sorted()
+    }
+
+    /** Models the token can see, empty when the request does not succeed. */
+    private fun fetchMistralModelList(): List<MistralModel> {
+        val token = getMistralToken() ?: return emptyList()
+        val url = URL(MistralModels.MODELS_ENDPOINT)
+        val connection = url.openConnection() as HttpURLConnection
+        return try {
+            connection.connectTimeout = 5000
+            connection.readTimeout = 5000
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("User-Agent", "LeanType/1.0")
+            connection.connect()
+            if (connection.responseCode == 200) {
+                val response = connection.inputStream.bufferedReader().use { it.readText() }
+                val data = JSONObject(response).optJSONArray("data") ?: return emptyList()
+                (0 until data.length()).mapNotNull { i ->
+                    val model = data.optJSONObject(i) ?: return@mapNotNull null
+                    val id = model.optString("id")
+                    if (id.isBlank()) return@mapNotNull null
+                    val deprecated = model.optBoolean("deprecated", false) || !model.isNull("deprecation")
+                    MistralModel(id, deprecated, transcriptionCapability(model))
+                }
+            } else {
+                emptyList()
+            }
+        } catch (e: Exception) {
+            Log.e("ProofreadService", "Failed to fetch Mistral models", e)
+            emptyList()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Whether the API declares the model able to transcribe audio, null when the answer says nothing about it. Any
+     * capability naming audio transcription counts, the key has changed between versions of the API.
+     */
+    private fun transcriptionCapability(model: JSONObject): Boolean? {
+        val capabilities = model.optJSONObject("capabilities") ?: return null
+        val keys = capabilities.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key.contains("audio", ignoreCase = true) && key.contains("transcri", ignoreCase = true)) {
+                return capabilities.optBoolean(key, false)
+            }
+        }
+        return false
     }
 
     private fun fetchGroqModels(): List<String> {
@@ -301,6 +392,8 @@ class ProofreadService(private val context: Context) {
     }
 
     fun getHuggingFaceAudioEndpoint(): String {
+        // Mistral takes the audio at its own path, the configured endpoint is only for text
+        if (getProvider() == AIProvider.MISTRAL) return MistralModels.AUDIO_ENDPOINT
         val endpoint = getHuggingFaceEndpoint()
         return if (endpoint.contains("/chat/completions")) {
             endpoint.replace("/chat/completions", "/audio/transcriptions")
@@ -317,7 +410,9 @@ class ProofreadService(private val context: Context) {
         // If provider is GROQ, always use GROQ_ENDPOINT. 
         // We don't want a saved OpenAI endpoint to override it.
         if (provider == AIProvider.GROQ) return context.getString(R.string.config_groq_chat_endpoint)
-        
+        // Mistral is OpenAI compatible too, a saved OpenAI endpoint must not override it
+        if (provider == AIProvider.MISTRAL) return MistralModels.CHAT_ENDPOINT
+
         val defaultEndpoint = context.getString(R.string.config_default_hf_endpoint)
         return securePrefs.getString(KEY_HF_ENDPOINT, defaultEndpoint) ?: defaultEndpoint
     }
@@ -416,7 +511,7 @@ class ProofreadService(private val context: Context) {
 
         when (getProvider()) {
             AIProvider.GEMINI -> geminiProofread(text, overridePrompt)
-            AIProvider.GROQ, AIProvider.OPENAI -> huggingFaceProofread(text, overridePrompt, showThinking)
+            AIProvider.GROQ, AIProvider.OPENAI, AIProvider.MISTRAL -> huggingFaceProofread(text, overridePrompt, showThinking)
         }
     }
 
@@ -434,7 +529,7 @@ class ProofreadService(private val context: Context) {
 
         when (getProvider()) {
             AIProvider.GEMINI -> geminiTranslate(text)
-            AIProvider.GROQ, AIProvider.OPENAI -> huggingFaceTranslate(text)
+            AIProvider.GROQ, AIProvider.OPENAI, AIProvider.MISTRAL -> huggingFaceTranslate(text)
         }
     }
 
@@ -584,19 +679,62 @@ class ProofreadService(private val context: Context) {
         securePrefs.edit().putString(KEY_VOICE_GROQ_MODEL, model.trim()).apply()
     }
 
+    // Mistral token
+    fun getMistralToken(): String? = securePrefs.getString(KEY_MISTRAL_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    fun setMistralToken(token: String?) {
+        securePrefs.edit().apply {
+            if (token.isNullOrBlank()) {
+                remove(KEY_MISTRAL_TOKEN)
+            } else {
+                putString(KEY_MISTRAL_TOKEN, token.trim())
+            }
+            apply()
+        }
+    }
+
+    // Mistral models
+    fun getMistralModel(): String = securePrefs.getString(KEY_MISTRAL_MODEL, MistralModels.DEFAULT_MODEL) ?: MistralModels.DEFAULT_MODEL
+
+    fun setMistralModel(model: String) {
+        securePrefs.edit().putString(KEY_MISTRAL_MODEL, model.trim()).apply()
+    }
+
+    /** empty while untouched: the translation inherits the text model */
+    fun getTranslateMistralModel(): String = securePrefs.getString(KEY_TRANSLATE_MISTRAL_MODEL, "") ?: ""
+
+    fun setTranslateMistralModel(model: String) {
+        securePrefs.edit().putString(KEY_TRANSLATE_MISTRAL_MODEL, model.trim()).apply()
+    }
+
+    fun getVoiceMistralModel(): String =
+        securePrefs.getString(KEY_VOICE_MISTRAL_MODEL, MistralModels.DEFAULT_VOICE_MODEL) ?: MistralModels.DEFAULT_VOICE_MODEL
+
+    fun setVoiceMistralModel(model: String) {
+        securePrefs.edit().putString(KEY_VOICE_MISTRAL_MODEL, model.trim()).apply()
+    }
+
     // ======================== HuggingFace/Groq Implementation ========================
 
     private fun huggingFaceRequest(prompt: String, showThinking: Boolean = false, isTranslate: Boolean = false): Result<String> {
         val isGroq = getProvider() == AIProvider.GROQ
-        
-        val modelName = if (isTranslate) {
-            if (isGroq) {
+
+        val modelName = when (getProvider()) {
+            AIProvider.GROQ -> if (isTranslate) {
                 getTranslateGroqModel().ifBlank { getGroqModel() }
             } else {
-                getTranslateHuggingFaceModel().ifBlank { getHuggingFaceModel() }
+                getGroqModel()
             }
-        } else {
-            if (isGroq) getGroqModel() else getHuggingFaceModel()
+            AIProvider.MISTRAL -> if (isTranslate) {
+                getTranslateMistralModel().ifBlank { getMistralModel() }
+            } else {
+                getMistralModel()
+            }
+            else -> if (isTranslate) {
+                getTranslateHuggingFaceModel().ifBlank { getHuggingFaceModel() }
+            } else {
+                getHuggingFaceModel()
+            }
         }
         
         if (modelName.isBlank()) {
@@ -605,7 +743,11 @@ class ProofreadService(private val context: Context) {
             )
         }
 
-        val token = if (isGroq) getGroqToken() else getHuggingFaceToken()
+        val token = when (getProvider()) {
+            AIProvider.GROQ -> getGroqToken()
+            AIProvider.MISTRAL -> getMistralToken()
+            else -> getHuggingFaceToken()
+        }
         if (token == null) {
             return Result.failure(
                 ProofreadException(context.getString(R.string.huggingface_no_token))
@@ -879,6 +1021,7 @@ class ProofreadService(private val context: Context) {
             AIProvider.GEMINI -> geminiTranscribe(audioBytes, language, mimeType)
             AIProvider.GROQ -> groqTranscribe(audioBytes, language, mimeType, fileName)
             AIProvider.OPENAI -> openAiTranscribe(audioBytes, language, mimeType, fileName)
+            AIProvider.MISTRAL -> mistralTranscribe(audioBytes, language, mimeType, fileName)
         }
     }
 
@@ -947,8 +1090,7 @@ class ProofreadService(private val context: Context) {
         }
         val model = getVoiceGroqModel().ifBlank { GroqModels.DEFAULT_VOICE_MODEL }
         val endpoint = context.getString(R.string.config_groq_audio_transcriptions_endpoint)
-        val prompt = context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()
-        return uploadAudioMultipart(endpoint, token, model, audioBytes, language, prompt, mimeType, fileName)
+        return uploadAudioMultipart(endpoint, token, model, audioBytes, language, openAiAudioFields(), mimeType, fileName)
     }
 
     private fun openAiTranscribe(
@@ -963,8 +1105,47 @@ class ProofreadService(private val context: Context) {
         }
         val model = getVoiceHuggingFaceModel().ifBlank { DEFAULT_VOICE_HF_MODEL }
         val endpoint = getHuggingFaceAudioEndpoint()
-        val prompt = context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()
-        return uploadAudioMultipart(endpoint, token, model, audioBytes, language, prompt, mimeType, fileName)
+        return uploadAudioMultipart(endpoint, token, model, audioBytes, language, openAiAudioFields(), mimeType, fileName)
+    }
+
+    /** The fields the OpenAI compatible transcriptions accept on top of the model and the language. */
+    private fun openAiAudioFields(): List<Pair<String, String>> =
+        listOf("response_format" to "json") +
+            vocabularyPrompt()?.let { listOf("prompt" to it) }.orEmpty()
+
+    private fun vocabularyPrompt(): String? =
+        context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** The vocabulary of the user, the names and terms the model should spell right. */
+    private fun vocabularyTerms(): List<String> =
+        context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "").orEmpty()
+            .split(',', ';', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(MAX_CONTEXT_BIAS_TERMS)
+
+    private fun mistralTranscribe(
+        audioBytes: ByteArray,
+        language: String?,
+        mimeType: String,
+        fileName: String
+    ): Result<String> {
+        val token = getMistralToken()
+        if (token.isNullOrBlank()) {
+            return Result.failure(ProofreadException(context.getString(R.string.huggingface_no_token)))
+        }
+        val model = getVoiceMistralModel().ifBlank { MistralModels.DEFAULT_VOICE_MODEL }
+        return uploadAudioMultipart(
+            MistralModels.AUDIO_ENDPOINT,
+            token,
+            model,
+            audioBytes,
+            language,
+            // Mistral names the vocabulary context_bias, and takes no response format
+            vocabularyTerms().map { "context_bias" to it },
+            mimeType,
+            fileName
+        )
     }
 
     private fun uploadAudioMultipart(
@@ -973,7 +1154,8 @@ class ProofreadService(private val context: Context) {
         modelName: String,
         audioBytes: ByteArray,
         language: String? = null,
-        prompt: String? = null,
+        /** form fields of the provider on top of the model and the language, sent in order */
+        extraFields: List<Pair<String, String>> = emptyList(),
         mimeType: String = MIME_AUDIO_WAV,
         fileName: String = DEFAULT_AUDIO_FILE_NAME
     ): Result<String> {
@@ -1020,16 +1202,13 @@ class ProofreadService(private val context: Context) {
                 }
 
                 writeFormField("model", modelName)
-                writeFormField("response_format", "json")
 
                 if (!language.isNullOrBlank() && language != "auto" && language != VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD) {
                     val langCode = language.substringBefore('-').lowercase()
                     writeFormField("language", langCode)
                 }
 
-                if (!prompt.isNullOrBlank()) {
-                    writeFormField("prompt", prompt)
-                }
+                extraFields.forEach { (name, value) -> writeFormField(name, value) }
 
                 os.write((twoHyphens + boundary + lineEnd).toByteArray(Charsets.UTF_8))
                 os.write(("Content-Disposition: form-data; name=\"file\"; filename=\"$fileName\"$lineEnd").toByteArray(Charsets.UTF_8))
@@ -1118,6 +1297,13 @@ class ProofreadService(private val context: Context) {
         private const val KEY_VOICE_GROQ_MODEL = "voice_groq_model"
         private const val KEY_VOICE_GEMINI_MODEL = "voice_gemini_model"
         private const val KEY_VOICE_HF_MODEL = "voice_huggingface_model"
+        private const val KEY_MISTRAL_TOKEN = "mistral_token"
+        private const val KEY_MISTRAL_MODEL = "mistral_model"
+        private const val KEY_TRANSLATE_MISTRAL_MODEL = "translate_mistral_model"
+        private const val KEY_VOICE_MISTRAL_MODEL = "voice_mistral_model"
+        /** the transcription takes the vocabulary of the user as a list of terms, a handful is what it handles */
+        private const val MAX_CONTEXT_BIAS_TERMS = 20
+        private val NON_CHAT_MODEL_MARKERS = listOf("embed", "ocr", "voxtral", "moderation", "tts", "audio")
         private const val DEFAULT_TARGET_LANGUAGE = "keyboard"
         private const val DEFAULT_SOURCE_LANGUAGE = "auto"
         private const val DEFAULT_HF_MODEL = "gpt-4o-mini"

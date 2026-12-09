@@ -211,6 +211,7 @@ class VoiceInputManager(
                 ProofreadService.AIProvider.GEMINI -> service.hasApiKey()
                 ProofreadService.AIProvider.GROQ -> !service.getGroqToken().isNullOrBlank()
                 ProofreadService.AIProvider.OPENAI -> !service.getHuggingFaceToken().isNullOrBlank()
+                ProofreadService.AIProvider.MISTRAL -> !service.getMistralToken().isNullOrBlank()
             }
             if (!hasKey) {
                 notifyError("API key for ${provider.name} not configured. Set it in Settings → AI Integration", canRetry = false)
