@@ -114,6 +114,17 @@ object ProofreadHelper {
                         return
                     }
                 }
+                ProofreadService.AIProvider.MISTRAL -> {
+                    if (service.getMistralToken() == null) {
+                        mainHandler.post {
+                            KeyboardSwitcher.getInstance().showToast(
+                                context.getString(R.string.huggingface_no_token),
+                                true
+                            )
+                        }
+                        return
+                    }
+                }
             }
         }
 
@@ -397,6 +408,7 @@ object ProofreadHelper {
                     ProofreadService.AIProvider.GEMINI -> !service.getApiKey().isNullOrBlank()
                     ProofreadService.AIProvider.GROQ -> !service.getGroqToken().isNullOrBlank()
                     ProofreadService.AIProvider.OPENAI -> !service.getHuggingFaceToken().isNullOrBlank()
+                    ProofreadService.AIProvider.MISTRAL -> !service.getMistralToken().isNullOrBlank()
                 }
 
                 if (pluginProvider != null && pluginProvider.isAvailable()) {

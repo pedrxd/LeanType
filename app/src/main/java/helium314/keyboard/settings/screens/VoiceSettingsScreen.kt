@@ -697,6 +697,8 @@ fun VoiceSettingsScreen(
                                     service.getVoiceGeminiModel().ifBlank { helium314.keyboard.latin.utils.ProofreadService.DEFAULT_VOICE_GEMINI_MODEL }
                                 helium314.keyboard.latin.utils.ProofreadService.AIProvider.OPENAI ->
                                     service.getVoiceHuggingFaceModel().ifBlank { helium314.keyboard.latin.utils.ProofreadService.DEFAULT_VOICE_HF_MODEL }
+                                helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL ->
+                                    service.getVoiceMistralModel().ifBlank { helium314.keyboard.latin.utils.MistralModels.DEFAULT_VOICE_MODEL }
                             }
                             Preference(
                                 name = stringResource(R.string.voice_ai_provider_model_title),
