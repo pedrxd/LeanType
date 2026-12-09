@@ -38,35 +38,37 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Release APKs
+      # fork: only the generic standard APK is published; the offline flavor and the
+      # english-only (lite) APKs that the language packs are cut from are not built here
+      - name: Build Release APK
         run: |
-          ./gradlew assembleStandardRelease assembleOfflineRelease
+          ./gradlew assembleStandardRelease
           mkdir dist
           mv app/build/outputs/apk/*/release/*.apk dist/
-
-      # English-only APKs for Android 11+: the UI translations come as language packs
-      # (LeanType-Language-Packs builds them from these APKs). The all-languages APKs above
-      # stay the main download, and the standard one is what F-Droid compares its build with.
-      - name: Build English-only APKs
-        run: |
-          ./gradlew assembleStandardRelease assembleOfflineRelease -PenglishOnly
-          for apk in app/build/outputs/apk/*/release/*.apk; do
-            name=$(basename "$apk")
-            mv "$apk" "dist/${name%-release.apk}-lite-release.apk"
-          done
           ls -l dist
 
       - name: Generate Release Notes
-        # ponytail: generate release notes from changelog during build
-        run: python3 docs/scripts/generate_release_notes.py
+        # fork: the changes of a version are upstream's, the release body only links to them.
+        # A fork tag is upstream's with a fourth component appended (v4.4.2.1), so the link
+        # points at the three-part tag upstream actually has.
+        run: |
+          IFS='.' read -ra PARTS <<< "$GITHUB_REF_NAME"
+          if [ "${#PARTS[@]}" -gt 3 ]; then
+            UPSTREAM_TAG="${PARTS[0]}.${PARTS[1]}.${PARTS[2]}"
+          else
+            UPSTREAM_TAG="$GITHUB_REF_NAME"
+          fi
+          {
+            echo "LeanType (Mistral) is upstream LeanType with the Mistral integration added; this repository changes nothing else."
+            echo
+            echo "What changed in this version: https://github.com/LeanBitLab/LeanType/releases/tag/${UPSTREAM_TAG}"
+          } > docs/releasenote/release_notes_temp.md
 
-      - name: Upload APKs and Release Notes
+      - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
           name: LeanType-Release-APKs
-          path: |
-            dist/*.apk
-            docs/releasenote/release_notes_v*.md
+          path: dist/*.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -76,18 +78,3 @@ jobs:
           body_path: docs/releasenote/release_notes_temp.md
           files: |
             dist/*.apk
-
-      # Start the language pack build for this release (packs must be cut from these exact
-      # lite APKs). Needs PACKS_DISPATCH_TOKEN: a fine-grained token for
-      # LeanBitLab/LeanType-Language-Packs with Actions read/write. The pack repo also checks
-      # for new releases every 6 hours, so a missing token only delays the packs.
-      - name: Start language pack build
-        if: startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/beta-')
-        env:
-          GH_TOKEN: ${{ secrets.PACKS_DISPATCH_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "PACKS_DISPATCH_TOKEN not set, the pack repo picks this release up on its next scheduled run"
-            exit 0
-          fi
-          gh workflow run build-packs.yml -R LeanBitLab/LeanType-Language-Packs -f app_tag="${{ github.ref_name }}"

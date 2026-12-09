@@ -1,63 +1,62 @@
-# LeanType
+# LeanType (Mistral)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/leantype_banner_dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/leantype_banner_light.svg">
-  <img alt="LeanType Banner" src="docs/images/leantype_banner_light.svg">
-</picture>
+This is not the LeanType project, and it is not meant to grow new features: it is a
+personal fork of [LeanBitLab/LeanType](https://github.com/LeanBitLab/LeanType) that exists
+for one reason, using the keyboard with my own [Mistral](https://mistral.ai) account.
 
-<div align="center">
+- **Mistral for text**: proofread, rewrite and translate with the account's models.
+- **Mistral for voice**: dictation, transcribed live by the realtime models while you speak.
 
-[![Latest Release](https://img.shields.io/github/v/release/LeanBitLab/LeanType?style=flat-square&color=4f46e5&label=Release)](https://github.com/LeanBitLab/LeanType/releases/latest)
-[![Downloads](docs/badges/downloads.svg)](https://github.com/LeanBitLab/LeanType/releases)
-[![Stars](https://img.shields.io/github/stars/LeanBitLab/LeanType?style=flat-square&color=dc2626&label=Stars)](https://github.com/LeanBitLab/LeanType/stargazers)
-[![License: GPL v3](https://img.shields.io/badge/License-GPL_v3-blue.svg?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
-[![Sponsor](https://img.shields.io/badge/Sponsor-LeanBitLab-db2777?style=flat-square&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/LeanBitLab)
-[![Donate on Open Collective](https://img.shields.io/badge/Donate-Open_Collective-1f6feb?style=flat-square&logo=opencollective&logoColor=white)](https://opencollective.com/leanbitlab-org)
+## What this fork adds
 
-**A private, smart and deeply customizable open-source Android keyboard.**<br>
-Built on [HeliBoard](https://github.com/Helium314/HeliBoard). No tracking, and a flavor with no internet permission at all.
+### Mistral for text
 
-[Download](#download) • [Features](#features) • [Plugins](#plugins) • [Full feature guide](docs/FEATURES.md) • [More LeanBitLab apps](#more-leanbitlab-apps) • [Support](#support)
+- **Mistral as an AI provider**, next to Groq, Gemini and the OpenAI-compatible option:
+  an API token, a model for proofreading and one for translation (empty to reuse the
+  proofreading model).
+- **The models come from the account** instead of a fixed list, with only the
+  chat-capable ones offered for text. The settings start with the `mistral-small-latest`
+  alias, which follows the newest version on its own.
 
-</div>
+### Mistral for voice
 
-<p align="center">
-  <img src="docs/images/1.png" width="15%" alt="Suggestions and split toolbar"/>
-  <img src="docs/images/2.png" width="15%" alt="Toolbar"/>
-  <img src="docs/images/3.png" width="15%" alt="Text editing"/>
-  <img src="docs/images/4.png" width="15%" alt="AI integration and floating keyboard"/>
-  <img src="docs/images/5.png" width="15%" alt="Plugins"/>
-  <img src="docs/images/6.png" width="15%" alt="Settings"/>
-</p>
+- **Live dictation with the realtime models**: the audio streams over a websocket while
+  you speak and the text appears as it is recognized, not after an upload. The realtime
+  model is the default voice model.
+- **A configurable live text delay**: how much audio the model listens to before writing
+  (240 ms reacts sooner, 480 ms is the recommended start, 2400 ms recognizes more
+  accurately).
+- **A fallback to the upload**: a live session that fails or produces nothing is still
+  transcribed, from the finished recording, by the batch model.
 
-## Why LeanType
+### Better dictation, for every provider
 
-- **Private by design**: no tracking. The Offline flavor has no internet permission, so the keyboard cannot connect to the network (separately installed plugin apps have their own permissions).
-- **AI writing tools**: proofread, rewrite and translate with Gemini, Groq, OpenAI, your own server (Ollama, LM Studio), or a model running on your phone.
-- **Voice, handwriting and camera text**: on-device Whisper voice typing, handwriting recognition and OCR from the camera or screenshots, all offline.
-- **Fast typing**: gesture typing, clipboard history, a text expander, inline math (`25*4=`) and full physical keyboard support.
-- **Make it yours**: themes, wallpaper blur, downloadable key sound packs, hexagonal layouts, a floating keyboard and per-app profiles.
-- **Many languages**: downloadable dictionaries for many languages, built-in Korean Hangul, and Chinese and Japanese input through the CJK plugin.
+- **The personal dictionary as dictation vocabulary** (opt-in): the words you added to
+  the keyboard are sent along, ranked by how much you type them, so names and jargon
+  come out right. Off by default, because the words leave the device with every
+  dictation.
+- **Opus encoding while recording**: the upload is compressed to Opus frame by frame
+  while you speak, instead of a WAV built after you stop. If the device has no encoder
+  or the encoding fails, the recording goes up as WAV.
+- **Sentence-aware dictation**: a dictation that continues a sentence keeps its first
+  word lowercase, one whose sentence goes on after the cursor does not close it with a
+  period, and spacing already there is not doubled.
 
-## Download
+### The fork around it
 
-<table border="0">
-  <tr>
-    <td align="center"><a href="https://github.com/LeanBitLab/LeanType/releases/latest"><img alt="Get it on GitHub" src="docs/images/get-it-on-github.png" height="70"></a></td>
-    <td align="center"><a href="https://f-droid.org/en/packages/com.leanbitlab.leantype/index.html"><img alt="Get it on F-Droid" src="docs/images/get-it-on-fdroid.png" height="70"></a></td>
-    <td align="center"><a href="https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/LeanBitLab/LeanType"><img alt="Get it on Obtainium" src="docs/images/get-it-on-obtainium.png" height="48"></a></td>
-    <td align="center"><a href="https://github.com/LeanBitLab/LeanType/releases"><img alt="Get Pre-release" src="docs/badges/get-pre-release.svg" height="48"></a></td>
-  </tr>
-</table>
+- **Its own identity**, LeanType (Mistral) under `com.pedrxd.leantype`, so it installs
+  beside the official keyboard instead of replacing it.
+- **Its own pointers**: the fork's issues in the community screen, the GitHub row opening
+  this repository, and Check for updates reading this fork's releases.
 
-**Which APK?**
+Everything else is upstream code, taken as is from the official releases, and it installs
+as its own app beside the official keyboard.
 
-| APK | Pick it if you want | Internet |
-| :--- | :--- | :--- |
-| `standard-release` (recommended) | Cloud AI, in-app plugin downloads and update checks | Yes, can be turned off |
-| `offline-release` | No network at all; on-device AI through the Offline AI plugin | None (no permission) |
-| `standard-lite-release` / `offline-lite-release` | The same, about 4 MB smaller: English only, other app languages as [language packs](https://github.com/LeanBitLab/LeanType-Language-Packs) (packs need Android 11+) | Same as above |
+**The LeanType project — its features, documentation and downloads — lives at
+[LeanBitLab/LeanType](https://github.com/LeanBitLab/LeanType).**
+
+The APK of this fork is in its [releases](https://github.com/pedrxd/LeanType/releases)
+(`standard-release` only).
 
 All builds, Lite included, run on Android 6.0+.
 

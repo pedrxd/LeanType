@@ -86,9 +86,12 @@ fun AboutScreen(
 }
 
 fun createAboutSettings(context: Context) = listOf(
-    Setting(context, SettingsWithoutKey.SOCIAL_LINKS, R.string.updates_community_title) {
+    Setting(context, SettingsWithoutKey.SOCIAL_LINKS, R.string.updates_community_title, R.string.community_fork_summary) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(text = it.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            it.description?.let { summary ->
+                Text(text = summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Spacer(modifier = Modifier.height(12.dp))
             SocialLinksRow()
         }
@@ -246,7 +249,7 @@ fun createAboutSettings(context: Context) = listOf(
             description = it.description,
             onClick = {
                 val intent = Intent()
-                intent.data = Links.GITHUB.toUri()
+                intent.data = Links.FORK_GITHUB.toUri()
                 intent.action = Intent.ACTION_VIEW
                 ctx.startActivity(intent)
             },

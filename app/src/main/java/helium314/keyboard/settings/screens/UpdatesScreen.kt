@@ -521,7 +521,7 @@ fun UpdatesScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = stringResource(R.string.updates_community_summary),
+                            text = stringResource(R.string.community_fork_summary),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
