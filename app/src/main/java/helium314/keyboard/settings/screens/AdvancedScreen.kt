@@ -51,6 +51,7 @@ import helium314.keyboard.settings.dialogs.TextInputDialog
 import helium314.keyboard.settings.dialogs.ListPickerDialog
 import helium314.keyboard.settings.preferences.SliderPreference
 import helium314.keyboard.settings.preferences.SwitchPreference
+import com.leanbitlab.leantype.voice.VoiceConstants
 import helium314.keyboard.settings.Theme
 
 import helium314.keyboard.settings.preferences.BackupRestorePreference
@@ -123,6 +124,7 @@ private val aiIntegrationSettingKeys = setOf(
     SettingsWithoutKey.GROQ_TOKEN, SettingsWithoutKey.GROQ_MODEL,
     SettingsWithoutKey.MISTRAL_TOKEN, SettingsWithoutKey.MISTRAL_MODEL,
     SettingsWithoutKey.TRANSLATE_MISTRAL_MODEL, SettingsWithoutKey.VOICE_MISTRAL_MODEL,
+    VoiceConstants.PREF_VOICE_REALTIME_DELAY_MS,
     SettingsWithoutKey.HUGGINGFACE_TOKEN, SettingsWithoutKey.HUGGINGFACE_MODEL, SettingsWithoutKey.HUGGINGFACE_ENDPOINT,
     SettingsWithoutKey.OPENAI_USE_MAX_COMPLETION_TOKENS, SettingsWithoutKey.OPENAI_OMIT_TEMPERATURE,
     SettingsWithoutKey.AI_ALLOW_INSECURE_CONNECTIONS, SettingsWithoutKey.CLOUD_AI_MAX_TOKENS,
@@ -1110,14 +1112,13 @@ private fun createAdvancedSettings(context: Context) = listOfNotNull(
             save = { service.setVoiceMistralModel(it) }
         )
     },
-    Setting(context, SettingsWithoutKey.VOICE_MISTRAL_MODEL, R.string.voice_model_title, R.string.mistral_voice_model_summary) { setting ->
-        val service = remember { helium314.keyboard.latin.utils.ProofreadService(context) }
-        ProviderModelPreference(
+    Setting(context, VoiceConstants.PREF_VOICE_REALTIME_DELAY_MS, R.string.voice_realtime_delay_title, R.string.voice_realtime_delay_summary) { setting ->
+        ListPreference(
             setting = setting,
-            service = service,
-            load = { it.fetchAvailableVoiceModels(helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL) },
-            current = service.getVoiceMistralModel(),
-            save = { service.setVoiceMistralModel(it) }
+            items = listOf(context.getString(R.string.voice_realtime_delay_default) to "") +
+                helium314.keyboard.latin.utils.MistralModels.TRANSCRIPTION_DELAYS_MS.map { "$it ms" to it.toString() },
+            default = "",
+            icon = R.drawable.ic_settings_preferences
         )
     },
     if (BuildConfig.FLAVOR == "standard" || BuildConfig.FLAVOR == "standardfull" || BuildConfig.FLAVOR == "offline") Setting(context, SettingsWithoutKey.CUSTOM_AI_KEYS, R.string.custom_ai_keys_title, R.string.custom_ai_keys_summary) {
