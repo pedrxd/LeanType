@@ -883,15 +883,26 @@ class ProofreadService(private val context: Context) {
         VoiceVocabulary.prompt(context, language, voiceFacilitator())
 
     /** [previousText] is what was said just before this audio, for a piece of a longer dictation */
-    suspend fun transcribeAudio(audioBytes: ByteArray, language: String? = null, previousText: String? = null): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun transcribeAudio(
+        audioBytes: ByteArray,
+        language: String? = null,
+        previousText: String? = null,
+        mimeType: String = MIME_AUDIO_WAV,
+        fileName: String = DEFAULT_AUDIO_FILE_NAME
+    ): Result<String> = withContext(Dispatchers.IO) {
         when (getProvider()) {
-            AIProvider.GEMINI -> geminiTranscribe(audioBytes, language, previousText)
-            AIProvider.GROQ -> groqTranscribe(audioBytes, language, previousText)
-            AIProvider.OPENAI -> openAiTranscribe(audioBytes, language, previousText)
+            AIProvider.GEMINI -> geminiTranscribe(audioBytes, language, previousText, mimeType)
+            AIProvider.GROQ -> groqTranscribe(audioBytes, language, previousText, mimeType, fileName)
+            AIProvider.OPENAI -> openAiTranscribe(audioBytes, language, previousText, mimeType, fileName)
         }
     }
 
-    private suspend fun geminiTranscribe(audioBytes: ByteArray, language: String?, previousText: String?): Result<String> {
+    private suspend fun geminiTranscribe(
+        audioBytes: ByteArray,
+        language: String?,
+        previousText: String?,
+        mimeType: String
+    ): Result<String> {
         val apiKey = getApiKey()
         if (apiKey.isNullOrBlank()) {
             return Result.failure(ProofreadException(context.getString(R.string.proofread_no_api_key)))
@@ -928,7 +939,7 @@ class ProofreadService(private val context: Context) {
             val inputContent = Content(
                 role = "user",
                 parts = listOf(
-                    BlobPart("audio/wav", audioBytes),
+                    BlobPart(mimeType, audioBytes),
                     TextPart(prompt)
                 )
             )
@@ -948,7 +959,13 @@ class ProofreadService(private val context: Context) {
         }
     }
 
-    private fun groqTranscribe(audioBytes: ByteArray, language: String?, previousText: String?): Result<String> {
+    private fun groqTranscribe(
+        audioBytes: ByteArray,
+        language: String?,
+        previousText: String?,
+        mimeType: String,
+        fileName: String
+    ): Result<String> {
         val token = getGroqToken()
         if (token.isNullOrBlank()) {
             return Result.failure(ProofreadException(context.getString(R.string.huggingface_no_token)))
@@ -956,10 +973,16 @@ class ProofreadService(private val context: Context) {
         val model = getVoiceGroqModel().ifBlank { GroqModels.DEFAULT_VOICE_MODEL }
         val endpoint = context.getString(R.string.config_groq_audio_transcriptions_endpoint)
         val prompt = transcriptionPrompt(context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, ""), previousText)
-        return uploadAudioMultipart(endpoint, token, model, audioBytes, language, prompt)
+        return uploadAudioMultipart(endpoint, token, model, audioBytes, language, prompt, mimeType, fileName)
     }
 
-    private fun openAiTranscribe(audioBytes: ByteArray, language: String?, previousText: String?): Result<String> {
+    private fun openAiTranscribe(
+        audioBytes: ByteArray,
+        language: String?,
+        previousText: String?,
+        mimeType: String,
+        fileName: String
+    ): Result<String> {
         val token = getHuggingFaceToken()
         if (token.isNullOrBlank()) {
             return Result.failure(ProofreadException(context.getString(R.string.huggingface_no_token)))
@@ -971,7 +994,7 @@ class ProofreadService(private val context: Context) {
             ProofreadException("${context.getString(R.string.huggingface_endpoint_title)}: $chatEndpoint")
         )
         val prompt = transcriptionPrompt(context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, ""), previousText)
-        return uploadAudioMultipart(endpoint, token, model, audioBytes, language, prompt)
+        return uploadAudioMultipart(endpoint, token, model, audioBytes, language, prompt, mimeType, fileName)
     }
 
     private fun uploadAudioMultipart(
@@ -980,7 +1003,9 @@ class ProofreadService(private val context: Context) {
         modelName: String,
         audioBytes: ByteArray,
         language: String? = null,
-        prompt: String? = null
+        prompt: String? = null,
+        mimeType: String = MIME_AUDIO_WAV,
+        fileName: String = DEFAULT_AUDIO_FILE_NAME
     ): Result<String> {
         val boundary = "----LeanTypeBoundary${System.currentTimeMillis()}"
         val lineEnd = "\r\n"
@@ -1036,8 +1061,8 @@ class ProofreadService(private val context: Context) {
                 }
 
                 os.write((twoHyphens + boundary + lineEnd).toByteArray(Charsets.UTF_8))
-                os.write(("Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"$lineEnd").toByteArray(Charsets.UTF_8))
-                os.write(("Content-Type: audio/wav$lineEnd$lineEnd").toByteArray(Charsets.UTF_8))
+                os.write(("Content-Disposition: form-data; name=\"file\"; filename=\"$fileName\"$lineEnd").toByteArray(Charsets.UTF_8))
+                os.write(("Content-Type: $mimeType$lineEnd$lineEnd").toByteArray(Charsets.UTF_8))
                 os.write(audioBytes)
                 os.write(lineEnd.toByteArray(Charsets.UTF_8))
 
@@ -1127,6 +1152,8 @@ class ProofreadService(private val context: Context) {
         private const val DEFAULT_TARGET_LANGUAGE = "keyboard"
         private const val DEFAULT_SOURCE_LANGUAGE = "auto"
         private const val DEFAULT_HF_MODEL = "gpt-4o-mini"
+        private const val MIME_AUDIO_WAV = "audio/wav"
+        private const val DEFAULT_AUDIO_FILE_NAME = "audio.wav"
         const val DEFAULT_VOICE_GEMINI_MODEL = "gemini-flash-latest"
         const val DEFAULT_VOICE_HF_MODEL = "whisper-1"
         

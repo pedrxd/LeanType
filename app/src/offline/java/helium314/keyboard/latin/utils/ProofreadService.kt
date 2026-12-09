@@ -336,7 +336,13 @@ class ProofreadService(private val context: Context) {
 
     fun createStreamingTranscriber(languageTag: String?): StreamingTranscriber? = null
 
-    suspend fun transcribeAudio(audioBytes: ByteArray, language: String? = null, previousText: String? = null): Result<String> =
+    suspend fun transcribeAudio(
+        audioBytes: ByteArray,
+        language: String? = null,
+        previousText: String? = null,
+        mimeType: String = "audio/wav",
+        fileName: String = "audio.wav"
+    ): Result<String> =
         Result.failure(Exception("Online voice transcription is not supported in offline flavor"))
 
     fun unloadModel() {
