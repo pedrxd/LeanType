@@ -256,6 +256,8 @@ dependencies {
     // gemini ai proofreading
     "standardImplementation"("com.google.ai.client.generativeai:generativeai:0.9.0")
     "standardImplementation"("androidx.security:security-crypto:1.1.0-alpha06") // for encrypted API key storage
+    // voice dictation: websocket client for realtime transcription (Voxtral realtime)
+    "standardImplementation"("com.squareup.okhttp3:okhttp:4.12.0")
 
     // local llm proofreading is now dynamically provided by LeanType-Offline-AI-Plugin
 

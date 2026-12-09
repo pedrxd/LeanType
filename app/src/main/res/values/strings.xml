@@ -714,6 +714,9 @@
     <string name="get_mistral_key">Get Mistral Key</string>
     <string name="mistral_model_summary">Mistral model used for proofreading and translation</string>
     <string name="mistral_voice_model_summary">Model used for voice typing: the realtime ones write the text while you speak</string>
+    <string name="voice_realtime_delay_title">Live text delay</string>
+    <string name="voice_realtime_delay_summary">How much audio the model listens to before writing: 240 ms reacts sooner, 480 ms is the recommended start, 2400 ms recognizes more accurately</string>
+    <string name="voice_realtime_delay_default">Provider default</string>
     <string name="get_huggingface_key">Get API Token</string>
     <string name="huggingface_no_token">API token not set. Go to Settings → AI integration.</string>
     <string name="huggingface_model_title">Model</string>
