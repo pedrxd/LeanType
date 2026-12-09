@@ -24,6 +24,7 @@ import helium314.keyboard.latin.DictionaryFacilitator
 import helium314.keyboard.latin.LatinIME
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.RichInputMethodManager
+import helium314.keyboard.latin.voice.StreamingTranscriber
 import helium314.keyboard.latin.voice.VoiceVocabulary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -863,6 +864,12 @@ class ProofreadService(private val context: Context) {
     }
 
     // ======================== Voice Audio Transcription ========================
+
+    /**
+     * Session that transcribes while the user speaks. Null when the provider or the settings cannot do it: the
+     * dictation then uploads the finished recording as before.
+     */
+    fun createStreamingTranscriber(): StreamingTranscriber? = null
 
     /** the learning history of the keyboard, it tells how much the user types each word */
     private fun voiceFacilitator(): DictionaryFacilitator? = (context as? LatinIME)?.getDictionaryFacilitator()
