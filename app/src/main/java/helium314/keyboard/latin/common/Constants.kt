@@ -14,6 +14,9 @@ object Links {
     val USER_AGENT = "LeanType/${BuildConfig.VERSION_NAME}${BuildConfig.BETA_SUFFIX} (Android)"
     // LeanBitBoard fork repo
     const val GITHUB = "https://github.com/LeanBitLab/LeanType"
+    // fork: this repository, where its builds and its issues live
+    const val FORK_GITHUB = "https://github.com/pedrxd/LeanType"
+    const val FORK_ISSUES = "$FORK_GITHUB/issues"
     const val LICENSE = "$GITHUB/blob/main/LICENSE"
     const val SPONSOR = "https://github.com/sponsors/LeanBitLab?frequency=recurring"
     const val OPEN_COLLECTIVE = "https://opencollective.com/leanbitlab-org/donate/5/month"

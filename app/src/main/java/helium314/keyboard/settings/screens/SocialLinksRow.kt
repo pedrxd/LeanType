@@ -38,7 +38,7 @@ fun SocialLinksRow() {
     ) {
         val context = LocalContext.current
         val socialLinks = listOf(
-            Triple(R.drawable.ic_social_web, stringResource(R.string.social_website), Links.OFFICIAL_SITE),
+            Triple(R.drawable.ic_settings_about_github, stringResource(R.string.social_issues), Links.FORK_ISSUES),
             Triple(R.drawable.ic_social_telegram, stringResource(R.string.social_telegram), Links.TELEGRAM),
             Triple(R.drawable.ic_social_discord, stringResource(R.string.social_discord), Links.DISCORD),
             Triple(R.drawable.ic_social_reddit, stringResource(R.string.social_reddit), Links.REDDIT),
