@@ -22,6 +22,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import helium314.keyboard.latin.RichInputMethodManager
 import helium314.keyboard.latin.ai.OfflineAiLoader
+import helium314.keyboard.latin.voice.StreamingTranscriber
 import helium314.keyboard.latin.settings.Defaults
 import helium314.keyboard.latin.settings.Settings
 import kotlinx.coroutines.Dispatchers
@@ -332,6 +333,9 @@ class ProofreadService(private val context: Context) {
 
     fun getVoiceHuggingFaceModel(): String = ""
     fun setVoiceHuggingFaceModel(modelName: String) { /* No-op */ }
+
+    /** Cloud transcription does not exist in this flavor, the dictation is recognized locally. */
+    fun createStreamingTranscriber(): StreamingTranscriber? = null
 
     suspend fun transcribeAudio(audioBytes: ByteArray, language: String? = null): Result<String> =
         Result.failure(Exception("Online voice transcription is not supported in offline flavor"))
