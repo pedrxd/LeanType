@@ -158,7 +158,7 @@ class ProofreadService(private val context: Context) {
 
     // AI Provider support (API compatibility)
     enum class AIProvider {
-        GEMINI, GROQ, OPENAI
+        GEMINI, GROQ, OPENAI, MISTRAL
     }
     
     fun getProvider(): AIProvider = AIProvider.GROQ
@@ -188,6 +188,18 @@ class ProofreadService(private val context: Context) {
 
     fun getGroqModel(): String = "Offline Mode"
     fun setGroqModel(model: String) { /* No-op */ }
+
+    // Mistral stubs: cloud transcription does not exist in this flavor
+    fun getMistralToken(): String? = null
+    fun setMistralToken(token: String?) { /* No-op */ }
+    fun getMistralModel(): String = "Offline Mode"
+    fun setMistralModel(model: String) { /* No-op */ }
+    fun getTranslateMistralModel(): String = ""
+    fun setTranslateMistralModel(model: String) { /* No-op */ }
+    fun getVoiceMistralModel(): String = ""
+    fun setVoiceMistralModel(model: String) { /* No-op */ }
+
+    fun createStreamingTranscriber(): StreamingTranscriber? = null
 
     // Model management - single model path (no encoder/decoder split)
     fun getModelPath(): String? = sharedPrefs.getString(KEY_MODEL_PATH, null)
@@ -333,9 +345,6 @@ class ProofreadService(private val context: Context) {
 
     fun getVoiceHuggingFaceModel(): String = ""
     fun setVoiceHuggingFaceModel(modelName: String) { /* No-op */ }
-
-    /** Cloud transcription does not exist in this flavor, the dictation is recognized locally. */
-    fun createStreamingTranscriber(): StreamingTranscriber? = null
 
     suspend fun transcribeAudio(
         audioBytes: ByteArray,
