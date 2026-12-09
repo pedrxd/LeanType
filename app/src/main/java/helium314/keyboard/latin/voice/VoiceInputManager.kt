@@ -34,6 +34,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -61,7 +62,7 @@ class VoiceInputManager(
     }
 
     data class CachedVoiceAudio(
-        val wavBytes: ByteArray,
+        val audio: VoiceAudioEncoder.EncodedAudio,
         val languageTag: String,
         val timestamp: Long = System.currentTimeMillis()
     )
@@ -136,11 +137,13 @@ class VoiceInputManager(
 
     private var isCurrentSessionOnline = false
     private val onlineAudioBuffer = ByteArrayOutputStream()
+    private var onlineStreamingEncoder: VoiceAudioEncoder.Streaming? = null
     /** session that transcribes while the user speaks, null when the provider cannot do it */
     @Volatile
     private var streamingTranscriber: StreamingTranscriber? = null
     /** whether the session wrote any text: a session that ends silently falls back to the upload */
     private var streamingTextReceived = false
+    private var onlineEncodingJob: Job? = null
     private var onlineTranscriptionJob: Job? = null
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -287,7 +290,13 @@ class VoiceInputManager(
         synchronized(onlineAudioBuffer) {
             onlineAudioBuffer.reset()
         }
+        abortOnlineStreamingEncoder()
         startStreamingTranscription(sessionId)
+        // a realtime session sends the audio as it comes, only the uploaded dictation needs the encoder
+        if (streamingTranscriber == null) {
+            // the codec only starts with the first frame, creating it costs longer than the recording takes
+            onlineStreamingEncoder = VoiceAudioEncoder.Streaming(SAMPLE_RATE, voiceUploadDir())
+        }
 
         val started = startAudioRecordingThread()
         if (started) {
@@ -538,6 +547,8 @@ class VoiceInputManager(
 
         isRecording.set(true)
         val isOnline = isCurrentSessionOnline
+        // encoding runs while the microphone records: after stopping only the last buffers are left
+        val streamingEncoder = if (isOnline) onlineStreamingEncoder else null
         val piecewise = piecewiseActive
         val generation = piecewiseGeneration
         val writePfd = if (!isOnline && !piecewise) {
@@ -587,8 +598,13 @@ class VoiceInputManager(
                             synchronized(onlineAudioBuffer) {
                                 onlineAudioBuffer.write(buffer, 0, read)
                             }
-                            // the provider takes the audio as it comes, nothing is left to encode at the stop
-                            streamingTranscriber?.push(buffer, read)
+                            val realtime = streamingTranscriber
+                            if (realtime != null) {
+                                // the provider takes the audio as it comes, nothing is left to encode at the stop
+                                realtime.push(buffer, read)
+                            } else {
+                                streamingEncoder?.feed(buffer, 0, read)
+                            }
                         } else if (piece != null) {
                             piece.write(buffer, 0, read)
                         } else {
@@ -813,8 +829,22 @@ class VoiceInputManager(
         }
 
         val languageTag = resolveVoiceLanguageTag()
-        val wavBytes = AudioUtils.pcmToWav(pcmBytes, SAMPLE_RATE, 1, 16)
-        transcribeOnlineWav(wavBytes, languageTag, retryCount = 0)
+        val sessionId = activeSessionId
+        val streamingEncoder = onlineStreamingEncoder
+        onlineStreamingEncoder = null
+
+        onlineEncodingJob?.cancel()
+        onlineEncodingJob = coroutineScope.launch(Dispatchers.IO) {
+            // the capture thread is joined by now, so only its last frames and the file remain to be encoded
+            val audio = VoiceAudioEncoder.finishRecording(streamingEncoder, pcmBytes, SAMPLE_RATE)
+            mainHandler.post {
+                if (activeSessionId != sessionId) {
+                    Log.i(TAG, "Dropping encoded voice audio, the session ended meanwhile")
+                    return@post
+                }
+                transcribeOnlineAudio(audio, languageTag, retryCount = 0)
+            }
+        }
     }
 
     private fun resolveVoiceLanguageTag(): String {
@@ -832,6 +862,8 @@ class VoiceInputManager(
             else -> prefLang
         }
     }
+
+    private fun voiceUploadDir(): File = File(ims.cacheDir, "voice-upload")
 
     private fun startStreamingTranscription(sessionId: String) {
         val transcriber = try {
@@ -900,10 +932,20 @@ class VoiceInputManager(
         }
     }
 
-    private fun transcribeOnlineWav(wavBytes: ByteArray, languageTag: String, retryCount: Int) {
+    private fun abortOnlineStreamingEncoder() {
+        val encoder = onlineStreamingEncoder ?: return
+        onlineStreamingEncoder = null
+        try {
+            encoder.abort()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to abort the streaming voice encoder", e)
+        }
+    }
+
+    private fun transcribeOnlineAudio(audio: VoiceAudioEncoder.EncodedAudio, languageTag: String, retryCount: Int) {
         val sessionId = activeSessionId ?: UUID.randomUUID().toString().also { activeSessionId = it }
         val service = ProofreadService(ims)
-        val cachedAudio = CachedVoiceAudio(wavBytes, languageTag)
+        val cachedAudio = CachedVoiceAudio(audio, languageTag)
         val autoRetryEnabled = ims.prefs().getBoolean(VoiceConstants.PREF_VOICE_AUTO_RETRY, true)
 
         if (!isNetworkAvailable()) {
@@ -918,19 +960,21 @@ class VoiceInputManager(
 
         onlineTranscriptionJob?.cancel()
         onlineTranscriptionJob = coroutineScope.launch(Dispatchers.IO) {
+            val requestStartMs = System.currentTimeMillis()
             val result = try {
                 kotlinx.coroutines.withTimeout(25_000L) {
-                    service.transcribeAudio(wavBytes, languageTag)
+                    service.transcribeAudio(audio.bytes, languageTag, audio.mimeType, audio.fileName)
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 Result.failure(Exception("Transcription timed out (25s)"))
             } catch (e: Exception) {
                 Result.failure(e)
             }
+            val elapsedMs = System.currentTimeMillis() - requestStartMs
             mainHandler.post {
                 if (activeSessionId == sessionId) {
                     result.onSuccess { transcribedText ->
-                        Log.i(TAG, "Online transcription success: ${transcribedText.length} chars")
+                        Log.i(TAG, "Online transcription success: ${transcribedText.length} chars in ${elapsedMs}ms")
                         lastFailedOnlineAudio = null
                         syncRecognizedText(transcribedText, isFinal = true)
                         lastPartialText = null
@@ -943,12 +987,12 @@ class VoiceInputManager(
                         } else {
                             ex.message ?: "Transcription failed"
                         }
-                        Log.e(TAG, "Online transcription error (retryCount=$retryCount): $err", ex)
+                        Log.e(TAG, "Online transcription error (retryCount=$retryCount, ${elapsedMs}ms): $err", ex)
                         if (autoRetryEnabled && retryCount < 1 && !isNetworkErr) {
                             Log.i(TAG, "Auto-retrying online transcription in 1500ms...")
                             mainHandler.postDelayed({
                                 if (state == VoiceState.PROCESSING_FINAL) {
-                                    transcribeOnlineWav(wavBytes, languageTag, retryCount + 1)
+                                    transcribeOnlineAudio(audio, languageTag, retryCount + 1)
                                 }
                             }, 1500L)
                         } else {
@@ -975,7 +1019,7 @@ class VoiceInputManager(
         scheduleProcessingTimeout()
         activeSessionId = UUID.randomUUID().toString()
         sessionEditor = editorKey(ims.currentInputEditorInfo)
-        transcribeOnlineWav(cached.wavBytes, cached.languageTag, retryCount = 0)
+        transcribeOnlineAudio(cached.audio, cached.languageTag, retryCount = 0)
     }
 
     @JvmOverloads
@@ -1412,6 +1456,9 @@ class VoiceInputManager(
     }
 
     private fun cleanupSession() {
+        // the capture thread feeds the encoder and the realtime transcriber frame by frame: it must be
+        // joined before they are torn down, or an in-flight frame races with their abort
+        stopAudioLoop()
         cancelConnectingTimeout()
         cancelHandshakeTimeout()
         cancelProcessingTimeout()
@@ -1420,17 +1467,19 @@ class VoiceInputManager(
         piecewiseActive = false
         pendingPieces.clear()
         pieceInFlight = null
+        onlineEncodingJob?.cancel()
+        onlineEncodingJob = null
         onlineTranscriptionJob?.cancel()
         onlineTranscriptionJob = null
         synchronized(onlineAudioBuffer) {
             onlineAudioBuffer.reset()
         }
+        abortOnlineStreamingEncoder()
         streamingTranscriber?.cancel()
         streamingTranscriber = null
         isCurrentSessionOnline = false
         isKeepScreenOnLeaseActive = false
         pluginManager.setConnectionListener(null)
-        stopAudioLoop()
         closeQuietly(audioPipeReadSide)
         audioPipeReadSide = null
         closeQuietly(audioPipeWriteSide)
