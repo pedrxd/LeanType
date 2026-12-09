@@ -131,9 +131,16 @@ class VoiceInputManager(
     private var recordingStartedAt = 0L
     private var needsCapitalStart = true
     private var sessionEmittedText = ""
+    /** text this dictation already left in the field, so cancelling can take all of it back */
+    private val sessionCommittedText = StringBuilder()
 
     private var isCurrentSessionOnline = false
     private val onlineAudioBuffer = ByteArrayOutputStream()
+    /** session that transcribes while the user speaks, null when the provider cannot do it */
+    @Volatile
+    private var streamingTranscriber: StreamingTranscriber? = null
+    /** whether the session wrote any text: a session that ends silently falls back to the upload */
+    private var streamingTextReceived = false
     private var onlineTranscriptionJob: Job? = null
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -220,6 +227,7 @@ class VoiceInputManager(
         sessionEditor = editorKey(ims.currentInputEditorInfo)
         needsCapitalStart = true
         sessionEmittedText = ""
+        sessionCommittedText.setLength(0)
         isCurrentSessionOnline = false
         isKeepScreenOnLeaseActive = true
 
@@ -273,11 +281,13 @@ class VoiceInputManager(
         sessionEditor = editorKey(ims.currentInputEditorInfo)
         needsCapitalStart = true
         sessionEmittedText = ""
+        sessionCommittedText.setLength(0)
         isCurrentSessionOnline = true
         isKeepScreenOnLeaseActive = true
         synchronized(onlineAudioBuffer) {
             onlineAudioBuffer.reset()
         }
+        startStreamingTranscription(sessionId)
 
         val started = startAudioRecordingThread()
         if (started) {
@@ -293,26 +303,12 @@ class VoiceInputManager(
         ims.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun buildSessionConfig(sessionId: String, prompt: String?): VoiceSessionConfig {
-        val prefLang = ims.prefs().getString(VoiceConstants.PREF_VOICE_LANGUAGE, VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD)
-            ?: VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD
-        val languageTag = when (prefLang) {
-            VoiceConstants.VOICE_LANG_AUTO -> "auto"
-            VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD, "" -> {
-                try {
-                    RichInputMethodManager.getInstance().currentSubtypeLocale.toLanguageTag()
-                } catch (_: Exception) {
-                    java.util.Locale.getDefault().toLanguageTag()
-                }
-            }
-            else -> prefLang
-        }
-
         val threads = ims.prefs().getString(VoiceConstants.PREF_VOICE_CPU_THREADS, "4")?.toIntOrNull() ?: 4
 
         return VoiceSessionConfig(
             sessionId = sessionId,
             mode = VoiceConstants.MODE_ACCURATE,
-            languageTag = languageTag,
+            languageTag = resolveVoiceLanguageTag(),
             sampleRate = SAMPLE_RATE,
             enablePartial = true,
             maxSegmentMs = 5000,
@@ -513,6 +509,7 @@ class VoiceInputManager(
                 val candidate = builder.build()
                 if (candidate.state == AudioRecord.STATE_INITIALIZED) {
                     Log.i(TAG, "AudioRecord initialized successfully with source: $source")
+                    Log.i(TAG, "Audio format: encoding=PCM_16BIT, sampleRate=$SAMPLE_RATE Hz, channel=mono, bufferSize=$bufferSize bytes")
                     record = candidate
                     break
                 } else {
@@ -590,6 +587,8 @@ class VoiceInputManager(
                             synchronized(onlineAudioBuffer) {
                                 onlineAudioBuffer.write(buffer, 0, read)
                             }
+                            // the provider takes the audio as it comes, nothing is left to encode at the stop
+                            streamingTranscriber?.push(buffer, read)
                         } else if (piece != null) {
                             piece.write(buffer, 0, read)
                         } else {
@@ -782,7 +781,13 @@ class VoiceInputManager(
             scheduleProcessingTimeout()
             stopAudioLoop()
             if (isCurrentSessionOnline) {
-                processOnlineTranscription()
+                val realtime = streamingTranscriber
+                if (realtime != null) {
+                    // the last turns still arrive from the server, the processing timeout covers a silent one
+                    realtime.finish()
+                } else {
+                    processOnlineTranscription()
+                }
             } else if (!piecewiseActive) {
                 pluginManager.stopSession()
             }
@@ -791,6 +796,11 @@ class VoiceInputManager(
     }
 
     private fun processOnlineTranscription() {
+        // a realtime session that failed already wrote part of the dictation: the upload replaces all of it
+        if (sessionEmittedText.isNotEmpty() || sessionCommittedText.isNotEmpty()) {
+            Log.i(TAG, "Replacing the text of the realtime session with the uploaded transcription")
+            clearComposingText()
+        }
         val pcmBytes = synchronized(onlineAudioBuffer) {
             onlineAudioBuffer.toByteArray().also { onlineAudioBuffer.reset() }
         }
@@ -802,10 +812,15 @@ class VoiceInputManager(
             return
         }
 
+        val languageTag = resolveVoiceLanguageTag()
         val wavBytes = AudioUtils.pcmToWav(pcmBytes, SAMPLE_RATE, 1, 16)
+        transcribeOnlineWav(wavBytes, languageTag, retryCount = 0)
+    }
+
+    private fun resolveVoiceLanguageTag(): String {
         val prefLang = ims.prefs().getString(VoiceConstants.PREF_VOICE_LANGUAGE, VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD)
             ?: VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD
-        val languageTag = when (prefLang) {
+        return when (prefLang) {
             VoiceConstants.VOICE_LANG_AUTO -> "auto"
             VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD, "" -> {
                 try {
@@ -816,8 +831,73 @@ class VoiceInputManager(
             }
             else -> prefLang
         }
+    }
 
-        transcribeOnlineWav(wavBytes, languageTag, retryCount = 0)
+    private fun startStreamingTranscription(sessionId: String) {
+        val transcriber = try {
+            ProofreadService(ims).createStreamingTranscriber()
+        } catch (e: Exception) {
+            Log.w(TAG, "Realtime transcription is not available", e)
+            null
+        } ?: return
+        streamingTranscriber = transcriber
+        streamingTextReceived = false
+        transcriber.start(resolveVoiceLanguageTag(), object : StreamingTranscriber.Listener {
+
+            override fun onDelta(text: String) {
+                mainHandler.post {
+                    if (activeSessionId != sessionId) return@post
+                    if (!isRecording.get() && state != VoiceState.PROCESSING_FINAL) return@post
+                    streamingTextReceived = true
+                    appendStreamedText(text)
+                }
+            }
+
+            override fun onTurnClosed() {
+                mainHandler.post {
+                    if (activeSessionId != sessionId) return@post
+                    streamingTextReceived = true
+                    endUtterance(ims.currentInputConnection)
+                }
+            }
+
+            override fun onCompleted() {
+                mainHandler.post {
+                    if (activeSessionId != sessionId) return@post
+                    streamingTranscriber = null
+                    if (state == VoiceState.PROCESSING_FINAL) {
+                        if (!streamingTextReceived) {
+                            // the session produced nothing: upload the recording instead of losing the dictation
+                            Log.w(TAG, "Realtime session finished without text, uploading the recording")
+                            processOnlineTranscription()
+                        } else {
+                            // the last turn may not have been closed by the server
+                            endUtterance(ims.currentInputConnection)
+                            cleanupSession()
+                            updateState(VoiceState.IDLE)
+                        }
+                    } else if (isRecording.get()) {
+                        Log.w(TAG, "Realtime session ended while recording, the recording is uploaded at the stop")
+                    }
+                }
+            }
+
+            override fun onFailed(message: String) {
+                mainHandler.post { onStreamingTranscriptionFailed(sessionId, message) }
+            }
+        })
+    }
+
+    private fun onStreamingTranscriptionFailed(sessionId: String, message: String) {
+        if (activeSessionId != sessionId) return
+        Log.w(TAG, "Realtime transcription failed (state=$state): $message")
+        streamingTranscriber = null
+        if (state == VoiceState.PROCESSING_FINAL) {
+            // nothing was uploaded yet, the recording goes through the encoder and the usual upload
+            processOnlineTranscription()
+        } else if (isRecording.get()) {
+            Log.w(TAG, "Continuing the dictation, the recording is uploaded when it stops")
+        }
     }
 
     private fun transcribeOnlineWav(wavBytes: ByteArray, languageTag: String, retryCount: Int) {
@@ -903,9 +983,10 @@ class VoiceInputManager(
         Log.i(TAG, "cancelVoice() called, state=$state, isOnline=$isCurrentSessionOnline")
         if (state != VoiceState.IDLE || isRecording.get() || audioThread != null || audioRecord != null) {
             val wasOffline = !isCurrentSessionOnline
+            // before the session state is cleared: the text it wrote is only known until then
+            clearComposingText()
             cleanupSession()
             pluginManager.cancelSession()
-            clearComposingText()
             updateState(VoiceState.IDLE)
             if (notifyIdle && wasOffline) {
                 onOfflineSessionIdle?.invoke()
@@ -1135,7 +1216,9 @@ class VoiceInputManager(
         if (!mayDictateInto(sessionEditor, editor)) {
             Log.w(TAG, "syncRecognizedText: field changed, dropping the dictation")
             android.widget.Toast.makeText(ims, ims.getString(R.string.voice_piecewise_field_changed), android.widget.Toast.LENGTH_LONG).show()
-            sessionEmittedText = "" // it is in the previous field, cancelling must not delete from this one
+            // it is in the previous field, cancelling must not delete from this one
+            sessionEmittedText = ""
+            sessionCommittedText.setLength(0)
             cancelVoice()
             return
         }
@@ -1151,18 +1234,7 @@ class VoiceInputManager(
         // If onFinal has empty text (e.g. silence timeout fired after audio stream closed),
         // lock whatever text was already emitted during partials and commit a trailing space.
         if (isFinal && trimmed.isEmpty()) {
-            if (sessionEmittedText.isNotEmpty()) {
-                ic.beginBatchEdit()
-                try {
-                    ic.finishComposingText()
-                    ic.commitText(" ", 1)
-                    val lastChar = sessionEmittedText.lastOrNull()
-                    needsCapitalStart = lastChar != null && lastChar in ".!?"
-                } finally {
-                    ic.endBatchEdit()
-                    sessionEmittedText = ""
-                }
-            }
+            endUtterance(ic)
             return
         }
 
@@ -1201,15 +1273,8 @@ class VoiceInputManager(
             if (textToAppend.isNotEmpty()) {
                 ic.commitText(textToAppend, 1)
             }
-            if (isFinal && fullTargetText.isNotEmpty()) {
-                ic.finishComposingText()
-                ic.commitText(" ", 1)
-                val lastChar = fullTargetText.lastOrNull()
-                needsCapitalStart = lastChar != null && lastChar in ".!?"
-                sessionEmittedText = ""
-            } else {
-                sessionEmittedText = fullTargetText
-            }
+            sessionEmittedText = fullTargetText
+            if (isFinal) endUtterance(ic)
         } finally {
             ic.endBatchEdit()
         }
@@ -1262,15 +1327,88 @@ class VoiceInputManager(
         Toast.makeText(ims, R.string.voice_command_executed, Toast.LENGTH_SHORT).show()
     }
 
-    private fun clearComposingText() {
-        if (sessionEmittedText.isNotEmpty()) {
-            val ic = ims.currentInputConnection
-            if (ic != null) {
-                ic.deleteSurroundingText(sessionEmittedText.length, 0)
-            }
-            sessionEmittedText = ""
+    /**
+     * Appends the text of a realtime session. Its deltas only grow, so nothing already written is rewritten: the
+     * rewrite of the partials is what made words disappear for a moment while dictating.
+     */
+    private fun appendStreamedText(delta: String) {
+        if (delta.isEmpty()) return
+        val ic = ims.currentInputConnection
+        if (ic == null) {
+            Log.e(TAG, "appendStreamedText: InputConnection lost")
+            return
         }
+        if (!mayDictateInto(sessionEditor, ims.currentInputEditorInfo)) {
+            Log.w(TAG, "appendStreamedText: field changed, dropping the dictation")
+            // it is in the previous field, cancelling must not delete from this one
+            sessionEmittedText = ""
+            sessionCommittedText.setLength(0)
+            cancelVoice()
+            return
+        }
+        val text = if (needsCapitalStart) capitalizeFirstLetter(delta) else delta
+        // committing into a composing region replaces it, and that took the word it covered away
+        ic.finishComposingText()
+        ic.commitText(text, 1)
+        sessionEmittedText += text
+        if (text.any { it.isLetter() }) needsCapitalStart = false
+    }
+
+    private fun capitalizeFirstLetter(text: String): String {
+        val index = text.indexOfFirst { it.isLetter() }
+        if (index < 0) return text
+        return text.substring(0, index) +
+            text[index].titlecase(java.util.Locale.ROOT) +
+            text.substring(index + 1)
+    }
+
+    /**
+     * Ends the utterance being written: its words stay and the next sentence starts after a space. [ic] is the
+     * connection the text of the session went to, null when it was lost.
+     */
+    private fun endUtterance(ic: InputConnection?) {
+        if (sessionEmittedText.isEmpty()) return
+        if (ic != null) {
+            ic.beginBatchEdit()
+            try {
+                ic.finishComposingText()
+                ic.commitText(" ", 1)
+            } finally {
+                ic.endBatchEdit()
+            }
+        }
+        val lastChar = sessionEmittedText.lastOrNull()
+        needsCapitalStart = lastChar != null && lastChar in ".!?"
+        sessionCommittedText.append(sessionEmittedText).append(' ')
+        sessionEmittedText = ""
+    }
+
+    /** Removes everything this dictation has written: the partial turn and the turns already closed. */
+    private fun clearComposingText() {
+        val written = sessionCommittedText.toString() + sessionEmittedText
+        val ic = ims.currentInputConnection
+        if (written.isNotEmpty()) {
+            // only what the field really holds is deleted: if something else rewrote the text, deleting the
+            // whole dictation would take away text the user had before dictating
+            val deletable = if (ic == null) written.length else matchingSuffixLength(ic, written)
+            Log.i(TAG, "clearComposingText: deleting $deletable of ${written.length} chars")
+            if (deletable > 0) ic?.deleteSurroundingText(deletable, 0)
+        }
+        sessionEmittedText = ""
+        sessionCommittedText.setLength(0)
         lastPartialText = null
+    }
+
+    /** How many characters at the end of [written] the field still holds, from the last one backwards. */
+    private fun matchingSuffixLength(ic: InputConnection, written: String): Int {
+        val actual = ic.getTextBeforeCursor(written.length, 0)?.toString() ?: return written.length
+        var matching = 0
+        while (matching < actual.length && matching < written.length &&
+            actual[actual.length - 1 - matching] == written[written.length - 1 - matching]
+        ) {
+            matching++
+        }
+        return matching
     }
 
     private fun cleanupSession() {
@@ -1287,6 +1425,8 @@ class VoiceInputManager(
         synchronized(onlineAudioBuffer) {
             onlineAudioBuffer.reset()
         }
+        streamingTranscriber?.cancel()
+        streamingTranscriber = null
         isCurrentSessionOnline = false
         isKeepScreenOnLeaseActive = false
         pluginManager.setConnectionListener(null)
@@ -1297,6 +1437,7 @@ class VoiceInputManager(
         audioPipeWriteSide = null
         activeSessionId = null
         sessionEmittedText = ""
+        sessionCommittedText.setLength(0)
     }
 
     @Synchronized

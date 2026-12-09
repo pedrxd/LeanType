@@ -22,6 +22,7 @@ import com.leanbitlab.leantype.voice.VoiceConstants
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.RichInputMethodManager
+import helium314.keyboard.latin.voice.StreamingTranscriber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -860,6 +861,12 @@ class ProofreadService(private val context: Context) {
     }
 
     // ======================== Voice Audio Transcription ========================
+
+    /**
+     * Session that transcribes while the user speaks. Null when the provider or the settings cannot do it: the
+     * dictation then uploads the finished recording as before.
+     */
+    fun createStreamingTranscriber(): StreamingTranscriber? = null
 
     suspend fun transcribeAudio(audioBytes: ByteArray, language: String? = null): Result<String> = withContext(Dispatchers.IO) {
         when (getProvider()) {
