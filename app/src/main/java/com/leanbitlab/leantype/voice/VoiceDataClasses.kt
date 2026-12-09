@@ -100,6 +100,11 @@ object VoiceConstants {
     const val PREF_VOICE_USE_PERSONAL_DICTIONARY = "voice_use_personal_dictionary"
     /** Transcribe the recording in pieces at speech pauses while still recording */
     const val PREF_VOICE_TRANSCRIBE_WHILE_SPEAKING = "voice_transcribe_while_speaking"
+    /**
+     * How much audio the realtime model looks ahead before writing text: lower values react sooner, higher values
+     * recognize more accurately. Empty keeps the default of the provider.
+     */
+    const val PREF_VOICE_REALTIME_DELAY_MS = "voice_realtime_delay_ms"
     const val PREF_VOICE_MIC_SENSITIVITY = "voice_mic_sensitivity"
     const val PREF_VOICE_MAX_DURATION_SECONDS = "voice_max_duration_seconds"
     const val PREF_VOICE_AUTO_RETRY = "pref_voice_auto_retry"
