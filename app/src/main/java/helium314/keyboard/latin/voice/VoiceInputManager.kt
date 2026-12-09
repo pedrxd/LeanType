@@ -868,7 +868,7 @@ class VoiceInputManager(
 
     private fun startStreamingTranscription(sessionId: String) {
         val transcriber = try {
-            ProofreadService(ims).createStreamingTranscriber()
+            ProofreadService(ims).createStreamingTranscriber(resolveVoiceLanguageTag())
         } catch (e: Exception) {
             Log.w(TAG, "Realtime transcription is not available", e)
             null

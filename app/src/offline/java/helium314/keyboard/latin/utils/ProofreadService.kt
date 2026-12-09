@@ -199,7 +199,7 @@ class ProofreadService(private val context: Context) {
     fun getVoiceMistralModel(): String = ""
     fun setVoiceMistralModel(model: String) { /* No-op */ }
 
-    fun createStreamingTranscriber(): StreamingTranscriber? = null
+    fun createStreamingTranscriber(languageTag: String?): StreamingTranscriber? = null
 
     // Model management - single model path (no encoder/decoder split)
     fun getModelPath(): String? = sharedPrefs.getString(KEY_MODEL_PATH, null)
