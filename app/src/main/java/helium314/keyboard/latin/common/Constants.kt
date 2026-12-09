@@ -13,11 +13,14 @@ object Links {
     val USER_AGENT = "HeliboardL/${BuildConfig.VERSION_NAME} (Android)"
     // LeanBitBoard fork repo
     const val GITHUB = "https://github.com/LeanBitLab/LeanType"
+    // fork: this repository, where its builds and its issues live
+    const val FORK_GITHUB = "https://github.com/pedrxd/LeanType"
+    const val FORK_ISSUES = "$FORK_GITHUB/issues"
     const val LICENSE = "$GITHUB/blob/main/LICENSE"
     const val SPONSOR = "https://github.com/sponsors/LeanBitLab"
     const val OPEN_COLLECTIVE = "https://opencollective.com/leanbitlab-org"
-    const val GITHUB_RELEASES_API = "https://api.github.com/repos/LeanBitLab/LeanType/releases/latest"
-    const val GITHUB_RELEASES_PAGE = "$GITHUB/releases"
+    const val GITHUB_RELEASES_API = "https://api.github.com/repos/pedrxd/LeanType/releases/latest"
+    const val GITHUB_RELEASES_PAGE = "$FORK_GITHUB/releases"
     const val FEATURES_URL = "$GITHUB/blob/main/docs/FEATURES.md"
     const val KEYCODES_URL = "$FEATURES_URL#30-comprehensive-keycodes--actions-reference"
     const val TEXT_EXPANDER_GUIDE_URL = "$FEATURES_URL#12-versatile-text-expander--modifiers"
