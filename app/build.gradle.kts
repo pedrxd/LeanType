@@ -20,7 +20,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.leanbitlab.leantype"
+        // fork: its own application id, so both the official app and this one live side by side
+        applicationId = "com.pedrxd.leantype"
         // the lite release APKs are the ones built with -PenglishOnly
         buildConfigField("boolean", "LITE", providers.gradleProperty("englishOnly").isPresent.toString())
         // "-beta2" for CI builds of a beta-444-2 tag, shown in About only: versionName stays the stable one
@@ -29,8 +30,8 @@ android {
         minSdk = 23
         targetSdk = 35
         // ponytail: release version 4.3.3
-        versionCode = 4440
-        versionName = "4.4.4"
+        versionCode = 4441
+        versionName = "4.4.4.1"
 
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         
