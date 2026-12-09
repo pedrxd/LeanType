@@ -31,10 +31,34 @@ Built on [HeliBoard](https://github.com/Helium314/HeliBoard). No tracking, and a
   <img src="docs/images/6.png" width="15%" alt="Settings"/>
 </p>
 
+## About this fork
+
+This is a personal fork of [LeanBitLab/LeanType](https://github.com/LeanBitLab/LeanType), and the
+[Mistral](https://mistral.ai) integration is the only reason it exists: take the keyboard
+upstream builds, and use it with your own Mistral account. Everything else is upstream code,
+taken as is from the official releases.
+
+- **Mistral for text**: proofread, rewrite and translate with your account. The model starts at
+  `mistral-small-latest`, an alias that follows Mistral's newest model on its own, and the model
+  list is read from the account instead of being fixed in the app.
+- **Mistral for voice**: the dictation is uploaded as Opus audio, and the realtime models
+  (`voxtral-mini-transcribe-realtime-3` by default) write the text while you speak. *Live text
+  delay* in the voice settings tunes how much audio the model listens to before writing: 240 ms
+  reacts sooner, 480 ms is the recommended start, 2400 ms recognizes more accurately.
+- **Its own app**: it shows up as "LeanType (Mistral)", under the application id
+  `com.pedrxd.leantype`, so it installs beside the official keyboard instead of over it, and the
+  update check reads the releases of this repository. The releases here carry only the generic
+  `standard-release` ([downloads](https://github.com/pedrxd/LeanType/releases)); the Offline
+  flavor and the English-only lite APKs are not built.
+
+The Mistral features need an API key, entered once in Settings → AI Integration → Mistral and
+kept on the device. Mistral sits next to the providers upstream already ships, so the `standard`
+flavor keeps the internet permission it had.
+
 ## Why LeanType
 
 - **Private by design**: no tracking. The Offline flavor has no internet permission, so the keyboard cannot connect to the network (separately installed plugin apps have their own permissions).
-- **AI writing tools**: proofread, rewrite and translate with Gemini, Groq, OpenAI, your own server (Ollama, LM Studio), or a model running on your phone.
+- **AI writing tools**: proofread, rewrite and translate with Mistral, Gemini, Groq, OpenAI, your own server (Ollama, LM Studio), or a model running on your phone.
 - **Voice, handwriting and camera text**: on-device Whisper voice typing, handwriting recognition and OCR from the camera or screenshots, all offline.
 - **Fast typing**: gesture typing, clipboard history, a text expander, inline math (`25*4=`) and full physical keyboard support.
 - **Make it yours**: themes, wallpaper blur, downloadable key sound packs, hexagonal layouts, a floating keyboard and per-app profiles.
@@ -52,6 +76,9 @@ Built on [HeliBoard](https://github.com/Helium314/HeliBoard). No tracking, and a
 </table>
 
 **Which APK?**
+
+The buttons above install the **official app**, not this fork: it lives in
+[its own releases](https://github.com/pedrxd/LeanType/releases), and only as `standard-release`.
 
 | APK | Pick it if you want | Internet |
 | :--- | :--- | :--- |
@@ -120,7 +147,12 @@ See [all LeanBitLab projects](https://github.com/LeanBitLab#-android-apps).
 
 ## Community
 
-[Issues](https://github.com/LeanBitLab/LeanType/issues) • [Discussions](https://github.com/LeanBitLab/LeanType/discussions)
+Problems with this fork go [here](https://github.com/pedrxd/LeanType/issues): the Mistral
+integration, or anything the builds of this repository break. Everything below belongs to
+upstream LeanBitLab, which is where the keyboard itself is discussed and where the answers for
+the parts this fork does not touch live.
+
+[Upstream issues](https://github.com/LeanBitLab/LeanType/issues) • [Upstream discussions](https://github.com/LeanBitLab/LeanType/discussions)
 
 <p align="center">
   <a href="https://discord.gg/StrXS7PZqm"><img src="https://raw.githubusercontent.com/LeanBitLab/LeanBitLab/main/badges/social-discord.svg" alt="Discord"></a>
@@ -137,6 +169,9 @@ See [all LeanBitLab projects](https://github.com/LeanBitLab#-android-apps).
 ## Support
 
 LeanType is community-funded. If it saves you time every day, consider backing it on [GitHub Sponsors](https://github.com/sponsors/LeanBitLab) or [Open Collective](https://opencollective.com/leanbitlab-org), or share it with a friend.
+
+Both links fund the upstream project, and that is on purpose: this fork takes no money and
+adds nothing to their work but the Mistral integration.
 
 ## Credits and license
 

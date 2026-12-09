@@ -20,7 +20,8 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.leanbitlab.leantype"
+        // fork: its own application id, so both the official app and this one live side by side
+        applicationId = "com.pedrxd.leantype"
         minSdk = 23
         targetSdk = 35
         // ponytail: release version 4.3.3
