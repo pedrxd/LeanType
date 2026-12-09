@@ -22,6 +22,7 @@ import com.leanbitlab.leantype.voice.VoiceConstants
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.RichInputMethodManager
+import helium314.keyboard.latin.voice.MistralRealtimeTranscriber
 import helium314.keyboard.latin.voice.StreamingTranscriber
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -191,7 +192,9 @@ class ProofreadService(private val context: Context) {
         val candidates = fetchMistralModelList().filter { model ->
             !model.deprecated && (model.transcription == true || model.id.contains("transcribe", ignoreCase = true))
         }
-        return keepingAliasesInUse(candidates.map { it.id }, getVoiceMistralModel())
+        // the realtime model is not listed by the account, and without it live transcription cannot be chosen
+        return (keepingAliasesInUse(candidates.map { it.id }, getVoiceMistralModel()) +
+            MistralModels.DEFAULT_VOICE_MODEL).distinct().sorted()
     }
 
     /**
@@ -412,7 +415,7 @@ class ProofreadService(private val context: Context) {
         if (provider == AIProvider.GROQ) return context.getString(R.string.config_groq_chat_endpoint)
         // Mistral is OpenAI compatible too, a saved OpenAI endpoint must not override it
         if (provider == AIProvider.MISTRAL) return MistralModels.CHAT_ENDPOINT
-
+        
         val defaultEndpoint = context.getString(R.string.config_default_hf_endpoint)
         return securePrefs.getString(KEY_HF_ENDPOINT, defaultEndpoint) ?: defaultEndpoint
     }
@@ -714,12 +717,42 @@ class ProofreadService(private val context: Context) {
         securePrefs.edit().putString(KEY_VOICE_MISTRAL_MODEL, model.trim()).apply()
     }
 
+    /**
+     * Session that transcribes while the user speaks. Null when the provider or the settings cannot do it: the
+     * dictation then uploads the finished recording as before.
+     */
+    fun createStreamingTranscriber(): StreamingTranscriber? {
+        if (getProvider() != AIProvider.MISTRAL) return null
+        val token = getMistralToken() ?: return null
+        val model = getVoiceMistralModel()
+        // a batch model is chosen on purpose: the recording is uploaded when it stops
+        if (!MistralModels.isRealtimeVoiceModel(model)) return null
+        val textDelayMs = context.prefs()
+            .getString(VoiceConstants.PREF_VOICE_REALTIME_DELAY_MS, "")
+            ?.toIntOrNull()
+            ?.takeIf { it in MistralModels.TRANSCRIPTION_DELAYS_MS }
+            ?: 0
+        return MistralRealtimeTranscriber(token, MistralModels.REALTIME_ENDPOINT, model, textDelayMs, vocabularyTerms())
+    }
+
+    /** The vocabulary of the user, the names and terms the model should spell right. */
+    private fun vocabularyTerms(): List<String> =
+        context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "").orEmpty()
+            .split(',', ';', '\n')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(MAX_CONTEXT_BIAS_TERMS)
+
+    private fun vocabularyPrompt(): String? =
+        context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()?.takeIf { it.isNotEmpty() }
+
     // ======================== HuggingFace/Groq Implementation ========================
 
     private fun huggingFaceRequest(prompt: String, showThinking: Boolean = false, isTranslate: Boolean = false): Result<String> {
-        val isGroq = getProvider() == AIProvider.GROQ
+        val provider = getProvider()
+        val isGroq = provider == AIProvider.GROQ
 
-        val modelName = when (getProvider()) {
+        val modelName = when (provider) {
             AIProvider.GROQ -> if (isTranslate) {
                 getTranslateGroqModel().ifBlank { getGroqModel() }
             } else {
@@ -743,7 +776,7 @@ class ProofreadService(private val context: Context) {
             )
         }
 
-        val token = when (getProvider()) {
+        val token = when (provider) {
             AIProvider.GROQ -> getGroqToken()
             AIProvider.MISTRAL -> getMistralToken()
             else -> getHuggingFaceToken()
@@ -1004,12 +1037,6 @@ class ProofreadService(private val context: Context) {
 
     // ======================== Voice Audio Transcription ========================
 
-    /**
-     * Session that transcribes while the user speaks. Null when the provider or the settings cannot do it: the
-     * dictation then uploads the finished recording as before.
-     */
-    fun createStreamingTranscriber(): StreamingTranscriber? = null
-
     suspend fun transcribeAudio(
         audioBytes: ByteArray,
         language: String? = null,
@@ -1113,17 +1140,6 @@ class ProofreadService(private val context: Context) {
         listOf("response_format" to "json") +
             vocabularyPrompt()?.let { listOf("prompt" to it) }.orEmpty()
 
-    private fun vocabularyPrompt(): String? =
-        context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()?.takeIf { it.isNotEmpty() }
-
-    /** The vocabulary of the user, the names and terms the model should spell right. */
-    private fun vocabularyTerms(): List<String> =
-        context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "").orEmpty()
-            .split(',', ';', '\n')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .take(MAX_CONTEXT_BIAS_TERMS)
-
     private fun mistralTranscribe(
         audioBytes: ByteArray,
         language: String?,
@@ -1134,7 +1150,13 @@ class ProofreadService(private val context: Context) {
         if (token.isNullOrBlank()) {
             return Result.failure(ProofreadException(context.getString(R.string.huggingface_no_token)))
         }
-        val model = getVoiceMistralModel().ifBlank { MistralModels.DEFAULT_VOICE_MODEL }
+        // a realtime model only streams: the upload takes the batch model of this build
+        val selected = getVoiceMistralModel()
+        val model = if (MistralModels.isRealtimeVoiceModel(selected)) {
+            MistralModels.BATCH_VOICE_MODEL
+        } else {
+            selected.ifBlank { MistralModels.BATCH_VOICE_MODEL }
+        }
         return uploadAudioMultipart(
             MistralModels.AUDIO_ENDPOINT,
             token,
@@ -1307,10 +1329,10 @@ class ProofreadService(private val context: Context) {
         private const val DEFAULT_TARGET_LANGUAGE = "keyboard"
         private const val DEFAULT_SOURCE_LANGUAGE = "auto"
         private const val DEFAULT_HF_MODEL = "gpt-4o-mini"
-        private const val MIME_AUDIO_WAV = "audio/wav"
-        private const val DEFAULT_AUDIO_FILE_NAME = "audio.wav"
         const val DEFAULT_VOICE_GEMINI_MODEL = "gemini-flash-latest"
         const val DEFAULT_VOICE_HF_MODEL = "whisper-1"
+        private const val MIME_AUDIO_WAV = "audio/wav"
+        private const val DEFAULT_AUDIO_FILE_NAME = "audio.wav"
         
         val AVAILABLE_MODELS = listOf(
             "gemini-2.5-flash",

@@ -93,6 +93,7 @@ private fun StandardAIIntegrationScreen(onClickBack: () -> Unit) {
                 add(SettingsWithoutKey.MISTRAL_MODEL)
                 add(SettingsWithoutKey.TRANSLATE_MISTRAL_MODEL)
                 add(SettingsWithoutKey.VOICE_MISTRAL_MODEL)
+                add(com.leanbitlab.leantype.voice.VoiceConstants.PREF_VOICE_REALTIME_DELAY_MS)
                 add(SettingsWithoutKey.CLOUD_AI_MAX_TOKENS)
             }
         }
