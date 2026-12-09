@@ -121,6 +121,8 @@ private val translationSettingKeys = setOf(
 private val aiIntegrationSettingKeys = setOf(
     SettingsWithoutKey.GEMINI_API_KEY, SettingsWithoutKey.GEMINI_MODEL, SettingsWithoutKey.AI_PROVIDER,
     SettingsWithoutKey.GROQ_TOKEN, SettingsWithoutKey.GROQ_MODEL,
+    SettingsWithoutKey.MISTRAL_TOKEN, SettingsWithoutKey.MISTRAL_MODEL,
+    SettingsWithoutKey.TRANSLATE_MISTRAL_MODEL, SettingsWithoutKey.VOICE_MISTRAL_MODEL,
     SettingsWithoutKey.HUGGINGFACE_TOKEN, SettingsWithoutKey.HUGGINGFACE_MODEL, SettingsWithoutKey.HUGGINGFACE_ENDPOINT,
     SettingsWithoutKey.OPENAI_USE_MAX_COMPLETION_TOKENS, SettingsWithoutKey.OPENAI_OMIT_TEMPERATURE,
     SettingsWithoutKey.AI_ALLOW_INSECURE_CONNECTIONS, SettingsWithoutKey.CLOUD_AI_MAX_TOKENS,
@@ -140,6 +142,45 @@ fun createTranslationSettings(context: Context) = createAdvancedSettings(context
 /** Keeps the saved model in a fetched model list, so the setting still shows it if the provider no longer lists it */
 private fun withSavedModel(items: List<Pair<String, String>>, savedModel: String) =
     if (savedModel.isBlank() || items.any { it.second == savedModel }) items else items + (savedModel to savedModel)
+
+/**
+ * Preference that offers the models the account lists for the provider. The list arrives while the account is asked,
+ * and the model in use is offered until then.
+ */
+@Composable
+private fun ProviderModelPreference(
+    setting: Setting,
+    service: helium314.keyboard.latin.utils.ProofreadService,
+    load: suspend (helium314.keyboard.latin.utils.ProofreadService) -> List<String>,
+    current: String,
+    save: (String) -> Unit,
+    /** entry that keeps the model of the text settings, offered on top of the list when it is not null */
+    inheritLabel: String? = null
+) {
+    var selectedModel by remember { mutableStateOf(current) }
+    val inherits = inheritLabel?.let { listOf(it to "") }.orEmpty()
+    var items by remember {
+        mutableStateOf(inherits + if (selectedModel.isBlank()) emptyList() else listOf(selectedModel to selectedModel))
+    }
+    var isLoading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        val models = load(service)
+        if (models.isNotEmpty()) items = withSavedModel(inherits + models.map { it to it }, selectedModel)
+        isLoading = false
+    }
+
+    ListPreference(
+        setting = setting,
+        items = items,
+        isLoading = isLoading,
+        default = selectedModel,
+        onChanged = {
+            save(it)
+            selectedModel = it
+        }
+    )
+}
 
 @SuppressLint("ApplySharedPref")
 private fun createAdvancedSettings(context: Context) = listOfNotNull(
@@ -318,7 +359,8 @@ private fun createAdvancedSettings(context: Context) = listOfNotNull(
         val items = listOf(
             ctx.getString(R.string.ai_provider_huggingface) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.GROQ.name,
             ctx.getString(R.string.ai_provider_gemini) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.GEMINI.name,
-            ctx.getString(R.string.ai_provider_openai) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.OPENAI.name
+            ctx.getString(R.string.ai_provider_openai) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.OPENAI.name,
+            ctx.getString(R.string.ai_provider_mistral) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL.name
         )
         var selectedProvider by remember { mutableStateOf(service.getProvider().name) }
         ListPreference(
@@ -366,6 +408,35 @@ private fun createAdvancedSettings(context: Context) = listOfNotNull(
                         onClick = { uriHandler.openUri("https://console.groq.com/keys") }
                     ) {
                         Text(stringResource(R.string.get_groq_key))
+                    }
+                }
+            )
+        }
+    },
+    Setting(context, SettingsWithoutKey.MISTRAL_TOKEN, R.string.mistral_token_title, R.string.mistral_token_summary) { setting ->
+        var showDialog by rememberSaveable { mutableStateOf(false) }
+        val ctx = LocalContext.current
+        val service = remember { helium314.keyboard.latin.utils.ProofreadService(ctx) }
+        Preference(
+            name = setting.title,
+            description = if (service.getMistralToken() != null) stringResource(R.string.key_set) else stringResource(R.string.key_not_set),
+            onClick = { showDialog = true }
+        )
+        if (showDialog) {
+            TextInputDialog(
+                onDismissRequest = { showDialog = false },
+                textInputLabel = { Text(stringResource(R.string.mistral_token_hint)) },
+                initialText = service.getMistralToken() ?: "",
+                onConfirmed = { service.setMistralToken(it) },
+                title = { Text(stringResource(R.string.mistral_token_title)) },
+                neutralButtonText = if (service.getMistralToken() != null) stringResource(R.string.delete) else null,
+                onNeutral = { service.setMistralToken(null) },
+                extraContent = {
+                    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                    TextButton(
+                        onClick = { uriHandler.openUri("https://console.mistral.ai/api-keys") }
+                    ) {
+                        Text(stringResource(R.string.get_mistral_key))
                     }
                 }
             )
@@ -442,6 +513,16 @@ private fun createAdvancedSettings(context: Context) = listOfNotNull(
                 service.setGroqModel(newModel)
                 selectedModel = newModel
             }
+        )
+    },
+    Setting(context, SettingsWithoutKey.MISTRAL_MODEL, R.string.huggingface_model_title, R.string.mistral_model_summary) { setting ->
+        val service = remember { helium314.keyboard.latin.utils.ProofreadService(context) }
+        ProviderModelPreference(
+            setting = setting,
+            service = service,
+            load = { it.fetchAvailableModels(helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL) },
+            current = service.getMistralModel(),
+            save = { service.setMistralModel(it) }
         )
     },
     Setting(context, SettingsWithoutKey.HUGGINGFACE_ENDPOINT, R.string.huggingface_endpoint_title, R.string.huggingface_endpoint_summary) { setting ->
@@ -916,6 +997,17 @@ private fun createAdvancedSettings(context: Context) = listOfNotNull(
             }
         )
     },
+    Setting(context, SettingsWithoutKey.TRANSLATE_MISTRAL_MODEL, R.string.translate_model_title, R.string.translate_model_summary) { setting ->
+        val service = remember { helium314.keyboard.latin.utils.ProofreadService(context) }
+        ProviderModelPreference(
+            setting = setting,
+            service = service,
+            load = { it.fetchAvailableModels(helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL) },
+            current = service.getTranslateMistralModel(),
+            save = { service.setTranslateMistralModel(it) },
+            inheritLabel = stringResource(R.string.default_proofreading)
+        )
+    },
     Setting(context, SettingsWithoutKey.TRANSLATE_HUGGINGFACE_MODEL, R.string.translate_model_title, R.string.translate_model_summary) { setting ->
         var showDialog by rememberSaveable { mutableStateOf(false) }
         val ctx = LocalContext.current
@@ -1007,6 +1099,26 @@ private fun createAdvancedSettings(context: Context) = listOfNotNull(
                 title = { Text(stringResource(R.string.voice_model_title)) }
             )
         }
+    },
+    Setting(context, SettingsWithoutKey.VOICE_MISTRAL_MODEL, R.string.voice_model_title, R.string.mistral_voice_model_summary) { setting ->
+        val service = remember { helium314.keyboard.latin.utils.ProofreadService(context) }
+        ProviderModelPreference(
+            setting = setting,
+            service = service,
+            load = { it.fetchAvailableVoiceModels(helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL) },
+            current = service.getVoiceMistralModel(),
+            save = { service.setVoiceMistralModel(it) }
+        )
+    },
+    Setting(context, SettingsWithoutKey.VOICE_MISTRAL_MODEL, R.string.voice_model_title, R.string.mistral_voice_model_summary) { setting ->
+        val service = remember { helium314.keyboard.latin.utils.ProofreadService(context) }
+        ProviderModelPreference(
+            setting = setting,
+            service = service,
+            load = { it.fetchAvailableVoiceModels(helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL) },
+            current = service.getVoiceMistralModel(),
+            save = { service.setVoiceMistralModel(it) }
+        )
     },
     if (BuildConfig.FLAVOR == "standard" || BuildConfig.FLAVOR == "standardfull" || BuildConfig.FLAVOR == "offline") Setting(context, SettingsWithoutKey.CUSTOM_AI_KEYS, R.string.custom_ai_keys_title, R.string.custom_ai_keys_summary) {
         Preference(

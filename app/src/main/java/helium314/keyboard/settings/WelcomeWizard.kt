@@ -476,6 +476,7 @@ fun WelcomeWizard(
                                 helium314.keyboard.latin.utils.ProofreadService.AIProvider.GEMINI -> service.hasApiKey()
                                 helium314.keyboard.latin.utils.ProofreadService.AIProvider.GROQ -> service.getGroqToken() != null
                                 helium314.keyboard.latin.utils.ProofreadService.AIProvider.OPENAI -> service.getHuggingFaceToken() != null
+                                helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL -> service.getMistralToken() != null
                             }
 
                             Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.medium)) {
@@ -484,7 +485,8 @@ fun WelcomeWizard(
                                         ListPreference(setting, listOf(
                                             ctx.getString(R.string.ai_provider_huggingface) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.GROQ.name,
                                             ctx.getString(R.string.ai_provider_gemini) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.GEMINI.name,
-                                            ctx.getString(R.string.ai_provider_openai) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.OPENAI.name
+                                            ctx.getString(R.string.ai_provider_openai) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.OPENAI.name,
+                                            ctx.getString(R.string.ai_provider_mistral) to helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL.name
                                         ), currentProvider.name, onChanged = {
                                             val newProvider = helium314.keyboard.latin.utils.ProofreadService.AIProvider.valueOf(it)
                                             service.setProvider(newProvider)
@@ -514,6 +516,14 @@ fun WelcomeWizard(
                                             helium314.keyboard.settings.Setting(ctx, helium314.keyboard.settings.SettingsWithoutKey.HUGGINGFACE_TOKEN, R.string.huggingface_token_title, R.string.huggingface_token_summary) { setting ->
                                                 TextInputPreference(setting, service.getHuggingFaceToken() ?: "", onConfirmed = {
                                                     service.setHuggingFaceToken(it)
+                                                    refreshTrigger++
+                                                })
+                                            }.Preference()
+                                        }
+                                        helium314.keyboard.latin.utils.ProofreadService.AIProvider.MISTRAL -> {
+                                            helium314.keyboard.settings.Setting(ctx, helium314.keyboard.settings.SettingsWithoutKey.MISTRAL_TOKEN, R.string.mistral_token_title, R.string.mistral_token_summary) { setting ->
+                                                TextInputPreference(setting, service.getMistralToken() ?: "", onConfirmed = {
+                                                    service.setMistralToken(it)
                                                     refreshTrigger++
                                                 })
                                             }.Preference()
