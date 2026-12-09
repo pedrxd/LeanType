@@ -868,7 +868,7 @@ class VoiceInputManager(
 
     private fun startStreamingTranscription(sessionId: String) {
         val transcriber = try {
-            ProofreadService(ims).createStreamingTranscriber()
+            ProofreadService(ims).createStreamingTranscriber(resolveVoiceLanguageTag())
         } catch (e: Exception) {
             Log.w(TAG, "Realtime transcription is not available", e)
             null
@@ -890,7 +890,7 @@ class VoiceInputManager(
                 mainHandler.post {
                     if (activeSessionId != sessionId) return@post
                     streamingTextReceived = true
-                    endUtterance(ims.currentInputConnection)
+                    endUtterance(ims.currentInputConnection, addSpace = false)
                 }
             }
 
@@ -1391,7 +1391,10 @@ class VoiceInputManager(
             cancelVoice()
             return
         }
-        val text = if (needsCapitalStart) capitalizeFirstLetter(delta) else delta
+        val lastWritten = sessionEmittedText.lastOrNull() ?: sessionCommittedText.lastOrNull()
+        val withoutDoubledSpace = deltaWithoutDoubledSpaces(delta, lastWritten)
+        if (withoutDoubledSpace.isEmpty()) return
+        val text = if (needsCapitalStart) capitalizeFirstLetter(withoutDoubledSpace) else withoutDoubledSpace
         // committing into a composing region replaces it, and that took the word it covered away
         ic.finishComposingText()
         ic.commitText(text, 1)
@@ -1408,12 +1411,15 @@ class VoiceInputManager(
     }
 
     /**
-     * Ends the utterance being written: its words stay and the next sentence starts after a space. [ic] is the
-     * connection the text of the session went to, null when it was lost.
+     * Ends the utterance being written: its words stay and the next sentence starts after a space. A realtime
+     * session closes its turns without one, with [addSpace] false: its deltas carry the spaces between the
+     * turns, and the words of a turn keep arriving after its end, so a space of our own would double one of
+     * theirs. [ic] is the connection the text of the session went to, null when it was lost.
      */
-    private fun endUtterance(ic: InputConnection?) {
+    private fun endUtterance(ic: InputConnection?, addSpace: Boolean = true) {
         if (sessionEmittedText.isEmpty()) return
-        if (ic != null) {
+        val addSeparator = addSpace && !sessionEmittedText.last().isWhitespace()
+        if (ic != null && addSeparator) {
             ic.beginBatchEdit()
             try {
                 ic.finishComposingText()
@@ -1424,7 +1430,8 @@ class VoiceInputManager(
         }
         val lastChar = sessionEmittedText.lastOrNull()
         needsCapitalStart = lastChar != null && lastChar in ".!?"
-        sessionCommittedText.append(sessionEmittedText).append(' ')
+        sessionCommittedText.append(sessionEmittedText)
+        if (addSeparator) sessionCommittedText.append(' ')
         sessionEmittedText = ""
     }
 
@@ -1596,6 +1603,14 @@ class VoiceInputManager(
         }
 
         enum class VoiceKeyAction { START, STOP, IGNORE }
+
+        /**
+         * The text of a realtime delta, without the spaces that would double one the session already wrote: the
+         * deltas carry their own spaces, also between the turns, so one that follows whitespace goes without its
+         * leading spaces. Spaces are never added instead: a word may be split across two deltas.
+         */
+        internal fun deltaWithoutDoubledSpaces(delta: String, lastWritten: Char?): String =
+            if (lastWritten?.isWhitespace() == true) delta.trimStart(' ') else delta
 
         /**
          * What a press of the voice key does. While the final text is being recognized it does nothing: starting
