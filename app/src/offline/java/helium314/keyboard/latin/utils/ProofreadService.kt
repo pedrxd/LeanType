@@ -337,7 +337,12 @@ class ProofreadService(private val context: Context) {
     /** Cloud transcription does not exist in this flavor, the dictation is recognized locally. */
     fun createStreamingTranscriber(): StreamingTranscriber? = null
 
-    suspend fun transcribeAudio(audioBytes: ByteArray, language: String? = null): Result<String> =
+    suspend fun transcribeAudio(
+        audioBytes: ByteArray,
+        language: String? = null,
+        mimeType: String = "audio/wav",
+        fileName: String = "audio.wav"
+    ): Result<String> =
         Result.failure(Exception("Online voice transcription is not supported in offline flavor"))
 
     fun unloadModel() {
