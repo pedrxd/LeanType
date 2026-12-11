@@ -308,29 +308,15 @@ class VoiceInputManager(
     }
 
     private fun userVoicePrompt(): String? =
-        ims.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()?.takeIf { it.isNotEmpty() }
+        VoiceVocabulary.prompt(ims, onlineLanguageTag(), ims.getDictionaryFacilitator())
 
     private fun buildSessionConfig(sessionId: String, prompt: String?): VoiceSessionConfig {
-        val prefLang = ims.prefs().getString(VoiceConstants.PREF_VOICE_LANGUAGE, VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD)
-            ?: VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD
-        val languageTag = when (prefLang) {
-            VoiceConstants.VOICE_LANG_AUTO -> "auto"
-            VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD, "" -> {
-                try {
-                    RichInputMethodManager.getInstance().currentSubtypeLocale.toLanguageTag()
-                } catch (_: Exception) {
-                    java.util.Locale.getDefault().toLanguageTag()
-                }
-            }
-            else -> prefLang
-        }
-
         val threads = ims.prefs().getString(VoiceConstants.PREF_VOICE_CPU_THREADS, "4")?.toIntOrNull() ?: 4
 
         return VoiceSessionConfig(
             sessionId = sessionId,
             mode = VoiceConstants.MODE_ACCURATE,
-            languageTag = languageTag,
+            languageTag = onlineLanguageTag(),
             sampleRate = SAMPLE_RATE,
             enablePartial = true,
             maxSegmentMs = 5000,
@@ -838,6 +824,7 @@ class VoiceInputManager(
             return
         }
 
+        val languageTag = onlineLanguageTag()
         val wavBytes = AudioUtils.pcmToWav(pcmBytes, SAMPLE_RATE, 1, 16)
         transcribeOnlineWav(wavBytes, onlineLanguageTag(), retryCount = 0)
     }

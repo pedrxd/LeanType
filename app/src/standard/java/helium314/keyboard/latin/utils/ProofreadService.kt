@@ -26,8 +26,11 @@ import helium314.keyboard.latin.voice.EmptyTranscriptionException
 import helium314.keyboard.latin.voice.VoiceInputManager
 import helium314.keyboard.latin.voice.transcriptionPrompt
 import helium314.keyboard.keyboard.KeyboardSwitcher
+import helium314.keyboard.latin.DictionaryFacilitator
+import helium314.keyboard.latin.LatinIME
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.RichInputMethodManager
+import helium314.keyboard.latin.voice.VoiceVocabulary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -870,6 +873,12 @@ class ProofreadService(private val context: Context) {
 
     // ======================== Voice Audio Transcription ========================
 
+    /** the learning history of the keyboard, it tells how much the user types each word */
+    private fun voiceFacilitator(): DictionaryFacilitator? = (context as? LatinIME)?.getDictionaryFacilitator()
+
+    private fun vocabularyPrompt(language: String?): String? =
+        VoiceVocabulary.prompt(context, language, voiceFacilitator())
+
     /** [previousText] is what was said just before this audio, for a piece of a longer dictation */
     suspend fun transcribeAudio(audioBytes: ByteArray, language: String? = null, previousText: String? = null): Result<String> = withContext(Dispatchers.IO) {
         when (getProvider()) {
@@ -903,7 +912,7 @@ class ProofreadService(private val context: Context) {
                 )
             )
 
-            val customPrompt = context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()
+            val customPrompt = vocabularyPrompt(language)
             val basePrompt = if (language.isNullOrBlank() || language == "auto" || language == VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD) {
                 "Generate a precise transcript of the speech in this audio. Output only the verbatim transcription, with proper punctuation and capitalization, and nothing else. Do not explain, describe background sounds, or summarize."
             } else {
