@@ -290,29 +290,15 @@ class VoiceInputManager(
     }
 
     private fun userVoicePrompt(): String? =
-        ims.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()?.takeIf { it.isNotEmpty() }
+        VoiceVocabulary.prompt(ims, resolveVoiceLanguageTag(), ims.getDictionaryFacilitator())
 
     private fun buildSessionConfig(sessionId: String, prompt: String?): VoiceSessionConfig {
-        val prefLang = ims.prefs().getString(VoiceConstants.PREF_VOICE_LANGUAGE, VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD)
-            ?: VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD
-        val languageTag = when (prefLang) {
-            VoiceConstants.VOICE_LANG_AUTO -> "auto"
-            VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD, "" -> {
-                try {
-                    RichInputMethodManager.getInstance().currentSubtypeLocale.toLanguageTag()
-                } catch (_: Exception) {
-                    java.util.Locale.getDefault().toLanguageTag()
-                }
-            }
-            else -> prefLang
-        }
-
         val threads = ims.prefs().getString(VoiceConstants.PREF_VOICE_CPU_THREADS, "4")?.toIntOrNull() ?: 4
 
         return VoiceSessionConfig(
             sessionId = sessionId,
             mode = VoiceConstants.MODE_ACCURATE,
-            languageTag = languageTag,
+            languageTag = resolveVoiceLanguageTag(),
             sampleRate = SAMPLE_RATE,
             enablePartial = true,
             maxSegmentMs = 5000,
@@ -802,10 +788,15 @@ class VoiceInputManager(
             return
         }
 
+        val languageTag = resolveVoiceLanguageTag()
         val wavBytes = AudioUtils.pcmToWav(pcmBytes, SAMPLE_RATE, 1, 16)
+        transcribeOnlineWav(wavBytes, languageTag, retryCount = 0)
+    }
+
+    private fun resolveVoiceLanguageTag(): String {
         val prefLang = ims.prefs().getString(VoiceConstants.PREF_VOICE_LANGUAGE, VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD)
             ?: VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD
-        val languageTag = when (prefLang) {
+        return when (prefLang) {
             VoiceConstants.VOICE_LANG_AUTO -> "auto"
             VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD, "" -> {
                 try {
@@ -816,8 +807,6 @@ class VoiceInputManager(
             }
             else -> prefLang
         }
-
-        transcribeOnlineWav(wavBytes, languageTag, retryCount = 0)
     }
 
     private fun transcribeOnlineWav(wavBytes: ByteArray, languageTag: String, retryCount: Int) {

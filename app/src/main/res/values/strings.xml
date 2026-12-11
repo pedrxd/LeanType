@@ -2377,6 +2377,9 @@ New dictionary:
     <string name="voice_custom_prompt_title">Vocabulary &amp; Context Prompt</string>
     <string name="voice_custom_prompt_desc">Guide Whisper with technical terms, names, slang, or jargon</string>
 
+    <string name="voice_use_personal_dictionary_title">Personal dictionary as vocabulary</string>
+    <string name="voice_use_personal_dictionary_desc">Also send the words of your personal dictionary to the voice provider, so the dictation spells them right</string>
+
     <string name="voice_whisper_keep_loaded_title">Keep Whisper Loaded</string>
     <string name="voice_keep_loaded_always">Always keep in memory</string>
     <string name="voice_keep_loaded_15m">Keep in memory for 15 minutes</string>

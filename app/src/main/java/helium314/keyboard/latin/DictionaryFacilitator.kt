@@ -156,6 +156,13 @@ interface DictionaryFacilitator {
     /** remove one word from the learning history of [locale] */
     fun removeLearnedWord(word: String, locale: Locale) {}
 
+    /**
+     * How much the user types [word] according to the learning history of the current languages.
+     * [Dictionary.NOT_A_PROBABILITY] when no loaded history knows the word; one dictionary lookup,
+     * as opposed to [getLearnedWords], which walks the whole history.
+     */
+    fun getUserHistoryFrequency(word: String): Int = Dictionary.NOT_A_PROBABILITY
+
     fun dump(context: Context): String
 
     fun dumpDictionaryForDebug(dictName: String)

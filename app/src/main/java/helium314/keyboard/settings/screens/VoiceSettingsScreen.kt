@@ -543,6 +543,20 @@ fun VoiceSettingsScreen(
         }
     }
 
+    val personalDictionarySetting = remember(context) {
+        Setting(
+            key = VoiceConstants.PREF_VOICE_USE_PERSONAL_DICTIONARY,
+            title = context.getString(R.string.voice_use_personal_dictionary_title),
+            description = context.getString(R.string.voice_use_personal_dictionary_desc)
+        ) {
+            SwitchPreference(
+                setting = it,
+                default = false,
+                icon = R.drawable.ic_dictionary
+            )
+        }
+    }
+
     if (showModelDownloadDialog) {
         VoiceModelDownloadDialog(
             onDismissRequest = { showModelDownloadDialog = false },
@@ -854,6 +868,7 @@ fun VoiceSettingsScreen(
                                 whileSpeakingSetting.Preference()
                             }
                             customPromptSetting.Preference()
+                            personalDictionarySetting.Preference()
                             if (isOfflineVoiceEnabled) {
                                 whisperKeepLoadedSetting.Preference()
                             }

@@ -1388,6 +1388,8 @@ Permite la inferencia GGUF / llama.cpp en el dispositivo para corrección y rees
     <string name="voice_cpu_threads_8">8 hilos (velocidad máxima)</string>
     <string name="voice_custom_prompt_title">Aviso de vocabulario y contexto</string>
     <string name="voice_custom_prompt_desc">Guía Whisper con términos técnicos, nombres, jerga o jerga</string>
+    <string name="voice_use_personal_dictionary_title">Diccionario personal como vocabulario</string>
+    <string name="voice_use_personal_dictionary_desc">Envía también las palabras de tu diccionario personal al proveedor de voz para que el dictado las escriba correctamente</string>
     <string name="voice_whisper_keep_loaded_title">Mantenga el susurro cargado</string>
     <string name="voice_keep_loaded_always">Mantener siempre en la memoria</string>
     <string name="voice_keep_loaded_15m">Mantener en la memoria durante 15 minutos.</string>

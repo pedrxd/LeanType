@@ -96,6 +96,8 @@ object VoiceConstants {
     const val VOICE_LANG_AUTO = "auto"
     const val PREF_VOICE_CPU_THREADS = "voice_cpu_threads"
     const val PREF_VOICE_CUSTOM_PROMPT = "voice_custom_prompt"
+    /** also send the words of the personal dictionary as voice vocabulary, they leave the device */
+    const val PREF_VOICE_USE_PERSONAL_DICTIONARY = "voice_use_personal_dictionary"
     /** Transcribe the recording in pieces at speech pauses while still recording */
     const val PREF_VOICE_TRANSCRIBE_WHILE_SPEAKING = "voice_transcribe_while_speaking"
     const val PREF_VOICE_MIC_SENSITIVITY = "voice_mic_sensitivity"
