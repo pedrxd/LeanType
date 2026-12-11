@@ -1062,6 +1062,16 @@ class DictionaryFacilitatorImpl : DictionaryFacilitator {
             .map { LearnedWord(it.mWord, group.locale, it.mProbabilityInfo.mCount, it.mProbabilityInfo.mTimestamp) }
     }
 
+    override fun getUserHistoryFrequency(word: String): Int {
+        var max = Dictionary.NOT_A_PROBABILITY
+        for (group in dictionaryGroups) {
+            // only the loaded history answers: loading a dictionary for a frequency is not worth it
+            val frequency = group.getSubDict(Dictionary.TYPE_USER_HISTORY)?.getFrequency(word) ?: continue
+            if (frequency > max) max = frequency
+        }
+        return max
+    }
+
     override fun removeLearnedWord(word: String, locale: Locale) {
         for (group in dictionaryGroups) {
             if (group.locale != locale) continue
