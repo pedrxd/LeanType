@@ -20,8 +20,11 @@ import com.google.ai.client.generativeai.type.BlobPart
 import com.google.ai.client.generativeai.type.TextPart
 import com.leanbitlab.leantype.voice.VoiceConstants
 import helium314.keyboard.keyboard.KeyboardSwitcher
+import helium314.keyboard.latin.DictionaryFacilitator
+import helium314.keyboard.latin.LatinIME
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.RichInputMethodManager
+import helium314.keyboard.latin.voice.VoiceVocabulary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -861,6 +864,12 @@ class ProofreadService(private val context: Context) {
 
     // ======================== Voice Audio Transcription ========================
 
+    /** the learning history of the keyboard, it tells how much the user types each word */
+    private fun voiceFacilitator(): DictionaryFacilitator? = (context as? LatinIME)?.getDictionaryFacilitator()
+
+    private fun vocabularyPrompt(language: String?): String? =
+        VoiceVocabulary.prompt(context, language, voiceFacilitator())
+
     suspend fun transcribeAudio(audioBytes: ByteArray, language: String? = null): Result<String> = withContext(Dispatchers.IO) {
         when (getProvider()) {
             AIProvider.GEMINI -> geminiTranscribe(audioBytes, language)
@@ -893,7 +902,7 @@ class ProofreadService(private val context: Context) {
                 )
             )
 
-            val customPrompt = context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()
+            val customPrompt = vocabularyPrompt(language)
             val basePrompt = if (language.isNullOrBlank() || language == "auto" || language == VoiceConstants.VOICE_LANG_FOLLOW_KEYBOARD) {
                 "Generate a precise transcript of the speech in this audio. Output only the verbatim transcription, with proper punctuation and capitalization, and nothing else. Do not explain, describe background sounds, or summarize."
             } else {
@@ -929,7 +938,7 @@ class ProofreadService(private val context: Context) {
         }
         val model = getVoiceGroqModel().ifBlank { GroqModels.DEFAULT_VOICE_MODEL }
         val endpoint = context.getString(R.string.config_groq_audio_transcriptions_endpoint)
-        val prompt = context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()
+        val prompt = vocabularyPrompt(language)
         return uploadAudioMultipart(endpoint, token, model, audioBytes, language, prompt)
     }
 
@@ -940,7 +949,7 @@ class ProofreadService(private val context: Context) {
         }
         val model = getVoiceHuggingFaceModel().ifBlank { DEFAULT_VOICE_HF_MODEL }
         val endpoint = getHuggingFaceAudioEndpoint()
-        val prompt = context.prefs().getString(VoiceConstants.PREF_VOICE_CUSTOM_PROMPT, "")?.trim()
+        val prompt = vocabularyPrompt(language)
         return uploadAudioMultipart(endpoint, token, model, audioBytes, language, prompt)
     }
 
