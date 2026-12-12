@@ -131,6 +131,12 @@ class VoiceInputManager(
     // start of the current recording, the time for processing depends on its length
     private var recordingStartedAt = 0L
     private var needsCapitalStart = true
+    /** the dictation started inside a sentence: its first letter continues it in lowercase */
+    private var sessionStartsMidSentence = false
+    /** the sentence goes on after the cursor: a dictated end-of-sentence period would cut it in two */
+    private var sessionContinuesAfterCursor = false
+    /** the text after the cursor starts with whitespace: it already separates the dictation from what follows */
+    private var sessionCursorFollowedByWhitespace = false
     private var sessionEmittedText = ""
     /** text this dictation already left in the field, so cancelling can take all of it back */
     private val sessionCommittedText = StringBuilder()
@@ -229,7 +235,7 @@ class VoiceInputManager(
         val sessionId = UUID.randomUUID().toString()
         activeSessionId = sessionId
         sessionEditor = editorKey(ims.currentInputEditorInfo)
-        needsCapitalStart = true
+        startSentenceContext()
         sessionEmittedText = ""
         sessionCommittedText.setLength(0)
         isCurrentSessionOnline = false
@@ -283,7 +289,7 @@ class VoiceInputManager(
         val sessionId = UUID.randomUUID().toString()
         activeSessionId = sessionId
         sessionEditor = editorKey(ims.currentInputEditorInfo)
-        needsCapitalStart = true
+        startSentenceContext()
         sessionEmittedText = ""
         sessionCommittedText.setLength(0)
         isCurrentSessionOnline = true
@@ -1288,6 +1294,11 @@ class VoiceInputManager(
         // Sentence capitalization for the current utterance
         val fullTargetText = if (needsCapitalStart && trimmed.isNotEmpty()) {
             trimmed.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ROOT) else it.toString() }
+        } else if (sessionStartsMidSentence && sessionCommittedText.isEmpty() && continuesInLowercase(trimmed)) {
+            // the dictation continues a sentence: the model transcribes the word at the insertion point
+            // capitalized because it cannot see the context, and only a proper noun keeps that capital;
+            // after this first word the model decides the punctuation and case on its own
+            trimmed.replaceFirstChar { if (it.isUpperCase()) it.lowercase(java.util.Locale.ROOT) else it.toString() }
         } else {
             trimmed
         }
@@ -1394,12 +1405,32 @@ class VoiceInputManager(
         val lastWritten = sessionEmittedText.lastOrNull() ?: sessionCommittedText.lastOrNull()
         val withoutDoubledSpace = deltaWithoutDoubledSpaces(delta, lastWritten)
         if (withoutDoubledSpace.isEmpty()) return
-        val text = if (needsCapitalStart) capitalizeFirstLetter(withoutDoubledSpace) else withoutDoubledSpace
+        val text = when {
+            needsCapitalStart -> capitalizeFirstLetter(withoutDoubledSpace)
+            sessionStartsMidSentence && sessionEmittedText.isEmpty() && sessionCommittedText.isEmpty() &&
+                startsWord(lastWritten) && continuesInLowercase(withoutDoubledSpace) ->
+                decapitalizeFirstLetter(withoutDoubledSpace)
+            else -> withoutDoubledSpace
+        }
         // committing into a composing region replaces it, and that took the word it covered away
         ic.finishComposingText()
         ic.commitText(text, 1)
         sessionEmittedText += text
         if (text.any { it.isLetter() }) needsCapitalStart = false
+    }
+
+    /**
+     * Reads where the cursor sits when the dictation starts: the dictated text starts a sentence, or it
+     * continues one; and the sentence may go on after the cursor, e.g. when a selected word is replaced.
+     */
+    private fun startSentenceContext() {
+        val ic = ims.currentInputConnection
+        val before = ic?.getTextBeforeCursor(SENTENCE_CONTEXT_CHARS, 0)?.toString().orEmpty()
+        val after = ic?.getTextAfterCursor(SENTENCE_CONTEXT_CHARS, 0)?.toString().orEmpty()
+        needsCapitalStart = startsSentence(before)
+        sessionStartsMidSentence = !needsCapitalStart
+        sessionContinuesAfterCursor = continuesAfterCursor(after)
+        sessionCursorFollowedByWhitespace = after.firstOrNull()?.isWhitespace() == true
     }
 
     private fun capitalizeFirstLetter(text: String): String {
@@ -1410,6 +1441,25 @@ class VoiceInputManager(
             text.substring(index + 1)
     }
 
+    private fun decapitalizeFirstLetter(text: String): String {
+        val index = text.indexOfFirst { it.isLetter() }
+        if (index < 0) return text
+        return text.substring(0, index) +
+            text[index].lowercase(java.util.Locale.ROOT) +
+            text.substring(index + 1)
+    }
+
+    /**
+     * Whether the first word of [text] continues the sentence in lowercase: a word the dictionary knows
+     * only in its capitalized form is a proper noun and keeps its capital even mid-sentence. Without a
+     * dictionary nothing tells the two apart, so the word goes lowercase as before.
+     */
+    private fun continuesInLowercase(text: String): Boolean {
+        val word = firstWordOf(text) ?: return true
+        val facilitator = ims.getDictionaryFacilitator()
+        return !keepsCapitalMidSentence(word) { facilitator.isValidSpellingWord(it) }
+    }
+
     /**
      * Ends the utterance being written: its words stay and the next sentence starts after a space. A realtime
      * session closes its turns without one, with [addSpace] false: its deltas carry the spaces between the
@@ -1418,7 +1468,21 @@ class VoiceInputManager(
      */
     private fun endUtterance(ic: InputConnection?, addSpace: Boolean = true) {
         if (sessionEmittedText.isEmpty()) return
-        val addSeparator = addSpace && !sessionEmittedText.last().isWhitespace()
+        if (sessionContinuesAfterCursor && sessionEmittedText.endsWith(".")) {
+            // the sentence goes on after the cursor: the model's end-of-sentence period would cut it in two
+            ic?.beginBatchEdit()
+            try {
+                ic?.finishComposingText()
+                ic?.deleteSurroundingText(1, 0)
+            } finally {
+                ic?.endBatchEdit()
+            }
+            sessionEmittedText = sessionEmittedText.dropLast(1)
+            if (sessionEmittedText.isEmpty()) return
+        }
+        val addSeparator = addSpace &&
+            !sessionEmittedText.last().isWhitespace() &&
+            !sessionCursorFollowedByWhitespace
         if (ic != null && addSeparator) {
             ic.beginBatchEdit()
             try {
@@ -1495,6 +1559,9 @@ class VoiceInputManager(
         activeSessionId = null
         sessionEmittedText = ""
         sessionCommittedText.setLength(0)
+        sessionStartsMidSentence = false
+        sessionContinuesAfterCursor = false
+        sessionCursorFollowedByWhitespace = false
     }
 
     @Synchronized
@@ -1611,6 +1678,42 @@ class VoiceInputManager(
          */
         internal fun deltaWithoutDoubledSpaces(delta: String, lastWritten: Char?): String =
             if (lastWritten?.isWhitespace() == true) delta.trimStart(' ') else delta
+
+        /** chars of context read around the cursor when a dictation starts */
+        private const val SENTENCE_CONTEXT_CHARS = 64
+
+        /** whether the text before the cursor leaves a sentence open: the dictation continues it in lowercase */
+        internal fun startsSentence(textBeforeCursor: String): Boolean {
+            val before = textBeforeCursor.trimEnd(' ', '\t')
+            return before.isEmpty() || before.last() in ".!?\n"
+        }
+
+        /** whether the sentence continues after the cursor: a dictated period would cut it in two */
+        internal fun continuesAfterCursor(textAfterCursor: String): Boolean {
+            val after = textAfterCursor.trimStart(' ', '\t')
+            return after.isNotEmpty() && after.first() !in ".!?\n"
+        }
+
+        private val FIRST_WORD_REGEX = Regex("\\p{L}+")
+
+        /** the first word of [text], without the punctuation around it; null when it has no letter */
+        internal fun firstWordOf(text: String): String? = FIRST_WORD_REGEX.find(text)?.value
+
+        /** whether a new word starts after [lastWritten], the last char of what is already there */
+        internal fun startsWord(lastWritten: Char?): Boolean =
+            lastWritten == null || lastWritten.isWhitespace()
+
+        /**
+         * Whether [word] is a proper noun: the dictionary knows its capitalized form, and its lowercase
+         * form is not a word of its own. A word already in lowercase never tells the two apart.
+         */
+        internal fun keepsCapitalMidSentence(word: String, isValidSpelling: (String) -> Boolean): Boolean {
+            val lowercase = word.lowercase(java.util.Locale.ROOT)
+            if (lowercase == word) return false
+            // an all-caps word is an acronym or a shouted word: the dictionary stores neither
+            if (word == word.uppercase(java.util.Locale.ROOT)) return true
+            return isValidSpelling(word) && !isValidSpelling(lowercase)
+        }
 
         /**
          * What a press of the voice key does. While the final text is being recognized it does nothing: starting
