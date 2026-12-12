@@ -137,6 +137,12 @@ class VoiceInputManager(
     // start of the current recording, the time for processing depends on its length
     private var recordingStartedAt = 0L
     private var needsCapitalStart = true
+    /** the dictation started inside a sentence: its first letter continues it in lowercase */
+    private var sessionStartsMidSentence = false
+    /** the sentence goes on after the cursor: a dictated end-of-sentence period would cut it in two */
+    private var sessionContinuesAfterCursor = false
+    /** the text after the cursor starts with whitespace: it already separates the dictation from what follows */
+    private var sessionCursorFollowedByWhitespace = false
     private var sessionEmittedText = ""
     /** text this dictation already left in the field, so cancelling can take all of it back */
     private val sessionCommittedText = StringBuilder()
@@ -241,7 +247,7 @@ class VoiceInputManager(
         val sessionId = UUID.randomUUID().toString()
         activeSessionId = sessionId
         sessionEditor = editorKey(ims.currentInputEditorInfo)
-        needsCapitalStart = true
+        startSentenceContext()
         sessionEmittedText = ""
         sessionCommittedText.setLength(0)
         isCurrentSessionOnline = false
@@ -296,7 +302,7 @@ class VoiceInputManager(
         val sessionId = UUID.randomUUID().toString()
         activeSessionId = sessionId
         sessionEditor = editorKey(ims.currentInputEditorInfo)
-        needsCapitalStart = true
+        startSentenceContext()
         sessionEmittedText = ""
         sessionCommittedText.setLength(0)
         isCurrentSessionOnline = true
@@ -495,7 +501,6 @@ class VoiceInputManager(
 
         val audioManager = ims.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
         if (audioManager?.isMicrophoneMute == true) {
-            // muted on purpose, for example in a call: unmuting would let the other side listen
             Log.w(TAG, "Microphone is muted, not recording")
             return false
         }
@@ -735,7 +740,6 @@ class VoiceInputManager(
             } finally {
                 currentAudioLevel = 0f
                 if (piece != null) {
-                    // without the trailing silence and without a few noisy frames: Whisper invents text for both
                     if (pieceSpeechMs >= PIECE_MIN_SPEECH_MS) pieces.add(trimTrailingSilence(piece.toByteArray(), pieceLastSpeechEnd))
                     mainHandler.post { onPiecewiseRecordingEnded(generation) }
                 }
@@ -822,7 +826,7 @@ class VoiceInputManager(
     fun stopVoice() {
         Log.i(TAG, "stopVoice() called, state=$state, isOnline=$isCurrentSessionOnline")
         if (state == VoiceState.CONNECTING_PLUGIN) {
-            cancelVoice() // nothing was recorded yet, waiting for a result would only run into the timeout
+            cancelVoice()
             return
         }
         if (state == VoiceState.RECORDING || state == VoiceState.STARTING_SESSION) {
@@ -1119,7 +1123,6 @@ class VoiceInputManager(
     // recording goes on, one piece at a time. After stopping, only the last piece is left to transcribe.
 
     private var piecewiseActive = false
-    /** audio of the online request in flight: kept for the retry action if it fails */
     private var inFlightPcm: ByteArray? = null
     /**
      * Counts piecewise sessions: the audio thread tags what it posts with the value it started with, so a late
@@ -1128,9 +1131,7 @@ class VoiceInputManager(
     private var piecewiseGeneration = 0
     private var pieceTimeoutRunnable: Runnable? = null
     private val pendingPieces = java.util.ArrayDeque<ByteArray>()
-    /** Pieces from the audio thread that are not in [pendingPieces] yet. A new one per session: a hung thread keeps its own. */
     private var recordedPieces = ConcurrentLinkedQueue<ByteArray>()
-    /** whether the online service found no words in a piece */
     private var hadEmptyPiece = false
     /** id of the plugin session transcribing a piece, null if none */
     private var pieceInFlight: String? = null
@@ -1380,7 +1381,6 @@ class VoiceInputManager(
         if (!mayDictateInto(sessionEditor, editor)) {
             Log.w(TAG, "syncRecognizedText: field changed, dropping the dictation")
             android.widget.Toast.makeText(ims, ims.getString(R.string.voice_piecewise_field_changed), android.widget.Toast.LENGTH_LONG).show()
-            // it is in the previous field, cancelling must not delete from this one
             sessionEmittedText = ""
             sessionCommittedText.setLength(0)
             cancelVoice()
@@ -1391,6 +1391,7 @@ class VoiceInputManager(
             Log.w(TAG, "syncRecognizedText: dictated text is not at the cursor, dropping the rest")
             android.widget.Toast.makeText(ims, ims.getString(R.string.voice_piecewise_field_changed), android.widget.Toast.LENGTH_LONG).show()
             sessionEmittedText = ""
+            sessionCommittedText.setLength(0)
             cancelVoice()
             return
         }
@@ -1416,6 +1417,8 @@ class VoiceInputManager(
         // Sentence capitalization for the current utterance
         val fullTargetText = if (needsCapitalStart && trimmed.isNotEmpty()) {
             trimmed.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.ROOT) else it.toString() }
+        } else if (sessionStartsMidSentence && sessionCommittedText.isEmpty() && continuesInLowercase(trimmed)) {
+            trimmed.replaceFirstChar { if (it.isUpperCase()) it.lowercase(java.util.Locale.ROOT) else it.toString() }
         } else {
             trimmed
         }
@@ -1448,8 +1451,13 @@ class VoiceInputManager(
                 }
                 ic.commitText(textToAppend, 1)
             }
-            sessionEmittedText = fullTargetText
-            if (isFinal) endUtterance(ic)
+            if (isFinal && fullTargetText.isNotEmpty()) {
+                sessionEmittedText = fullTargetText
+                ic.finishComposingText()
+                endUtterance(ic)
+            } else {
+                sessionEmittedText = fullTargetText
+            }
         } finally {
             ic.endBatchEdit()
         }
@@ -1539,12 +1547,32 @@ class VoiceInputManager(
         val lastWritten = sessionEmittedText.lastOrNull() ?: sessionCommittedText.lastOrNull()
         val withoutDoubledSpace = deltaWithoutDoubledSpaces(delta, lastWritten)
         if (withoutDoubledSpace.isEmpty()) return
-        val text = if (needsCapitalStart) capitalizeFirstLetter(withoutDoubledSpace) else withoutDoubledSpace
+        val text = when {
+            needsCapitalStart -> capitalizeFirstLetter(withoutDoubledSpace)
+            sessionStartsMidSentence && sessionEmittedText.isEmpty() && sessionCommittedText.isEmpty() &&
+                startsWord(lastWritten) && continuesInLowercase(withoutDoubledSpace) ->
+                decapitalizeFirstLetter(withoutDoubledSpace)
+            else -> withoutDoubledSpace
+        }
         // committing into a composing region replaces it, and that took the word it covered away
         ic.finishComposingText()
         ic.commitText(text, 1)
         sessionEmittedText += text
         if (text.any { it.isLetter() }) needsCapitalStart = false
+    }
+
+    /**
+     * Reads where the cursor sits when the dictation starts: the dictated text starts a sentence, or it
+     * continues one; and the sentence may go on after the cursor, e.g. when a selected word is replaced.
+     */
+    private fun startSentenceContext() {
+        val ic = ims.currentInputConnection
+        val before = ic?.getTextBeforeCursor(SENTENCE_CONTEXT_CHARS, 0)?.toString().orEmpty()
+        val after = ic?.getTextAfterCursor(SENTENCE_CONTEXT_CHARS, 0)?.toString().orEmpty()
+        needsCapitalStart = startsSentence(before)
+        sessionStartsMidSentence = !needsCapitalStart
+        sessionContinuesAfterCursor = continuesAfterCursor(after)
+        sessionCursorFollowedByWhitespace = after.firstOrNull()?.isWhitespace() == true
     }
 
     private fun capitalizeFirstLetter(text: String): String {
@@ -1555,6 +1583,25 @@ class VoiceInputManager(
             text.substring(index + 1)
     }
 
+    private fun decapitalizeFirstLetter(text: String): String {
+        val index = text.indexOfFirst { it.isLetter() }
+        if (index < 0) return text
+        return text.substring(0, index) +
+            text[index].lowercase(java.util.Locale.ROOT) +
+            text.substring(index + 1)
+    }
+
+    /**
+     * Whether the first word of [text] continues the sentence in lowercase: a word the dictionary knows
+     * only in its capitalized form is a proper noun and keeps its capital even mid-sentence. Without a
+     * dictionary nothing tells the two apart, so the word goes lowercase as before.
+     */
+    private fun continuesInLowercase(text: String): Boolean {
+        val word = firstWordOf(text) ?: return true
+        val facilitator = ims.getDictionaryFacilitator()
+        return !keepsCapitalMidSentence(word) { facilitator.isValidSpellingWord(it) }
+    }
+
     /**
      * Ends the utterance being written: its words stay and the next sentence starts after a space. A realtime
      * session closes its turns without one, with [addSpace] false: its deltas carry the spaces between the
@@ -1563,7 +1610,21 @@ class VoiceInputManager(
      */
     private fun endUtterance(ic: InputConnection?, addSpace: Boolean = true) {
         if (sessionEmittedText.isEmpty()) return
-        val addSeparator = addSpace && !sessionEmittedText.last().isWhitespace()
+        if (sessionContinuesAfterCursor && sessionEmittedText.endsWith(".")) {
+            // the sentence goes on after the cursor: the model's end-of-sentence period would cut it in two
+            ic?.beginBatchEdit()
+            try {
+                ic?.finishComposingText()
+                ic?.deleteSurroundingText(1, 0)
+            } finally {
+                ic?.endBatchEdit()
+            }
+            sessionEmittedText = sessionEmittedText.dropLast(1)
+            if (sessionEmittedText.isEmpty()) return
+        }
+        val addSeparator = addSpace &&
+            !sessionEmittedText.last().isWhitespace() &&
+            !sessionCursorFollowedByWhitespace
         if (ic != null && addSeparator) {
             ic.beginBatchEdit()
             try {
@@ -1609,8 +1670,6 @@ class VoiceInputManager(
     }
 
     private fun cleanupSession() {
-        // the capture thread feeds the encoder and the realtime transcriber frame by frame: it must be
-        // joined before they are torn down, or an in-flight frame races with their abort
         stopAudioLoop()
         cancelConnectingTimeout()
         cancelHandshakeTimeout()
@@ -1635,7 +1694,6 @@ class VoiceInputManager(
         isCurrentSessionOnline = false
         isKeepScreenOnLeaseActive = false
         pluginManager.setConnectionListener(null)
-        stopAudioLoop()
         recordedPieces.clear()
         closeQuietly(audioPipeReadSide)
         audioPipeReadSide = null
@@ -1644,6 +1702,9 @@ class VoiceInputManager(
         activeSessionId = null
         sessionEmittedText = ""
         sessionCommittedText.setLength(0)
+        sessionStartsMidSentence = false
+        sessionContinuesAfterCursor = false
+        sessionCursorFollowedByWhitespace = false
     }
 
     @Synchronized
@@ -1770,6 +1831,42 @@ class VoiceInputManager(
          */
         internal fun deltaWithoutDoubledSpaces(delta: String, lastWritten: Char?): String =
             if (lastWritten?.isWhitespace() == true) delta.trimStart(' ') else delta
+
+        /** chars of context read around the cursor when a dictation starts */
+        private const val SENTENCE_CONTEXT_CHARS = 64
+
+        /** whether the text before the cursor leaves a sentence open: the dictation continues it in lowercase */
+        internal fun startsSentence(textBeforeCursor: String): Boolean {
+            val before = textBeforeCursor.trimEnd(' ', '\t')
+            return before.isEmpty() || before.last() in ".!?\n"
+        }
+
+        /** whether the sentence continues after the cursor: a dictated period would cut it in two */
+        internal fun continuesAfterCursor(textAfterCursor: String): Boolean {
+            val after = textAfterCursor.trimStart(' ', '\t')
+            return after.isNotEmpty() && after.first() !in ".!?\n"
+        }
+
+        private val FIRST_WORD_REGEX = Regex("\\p{L}+")
+
+        /** the first word of [text], without the punctuation around it; null when it has no letter */
+        internal fun firstWordOf(text: String): String? = FIRST_WORD_REGEX.find(text)?.value
+
+        /** whether a new word starts after [lastWritten], the last char of what is already there */
+        internal fun startsWord(lastWritten: Char?): Boolean =
+            lastWritten == null || lastWritten.isWhitespace()
+
+        /**
+         * Whether [word] is a proper noun: the dictionary knows its capitalized form, and its lowercase
+         * form is not a word of its own. A word already in lowercase never tells the two apart.
+         */
+        internal fun keepsCapitalMidSentence(word: String, isValidSpelling: (String) -> Boolean): Boolean {
+            val lowercase = word.lowercase(java.util.Locale.ROOT)
+            if (lowercase == word) return false
+            // an all-caps word is an acronym or a shouted word: the dictionary stores neither
+            if (word == word.uppercase(java.util.Locale.ROOT)) return true
+            return isValidSpelling(word) && !isValidSpelling(lowercase)
+        }
 
         /**
          * What a press of the voice key does. While the final text is being recognized it does nothing: starting
